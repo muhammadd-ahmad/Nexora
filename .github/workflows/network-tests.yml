@@ -5,6 +5,7 @@ on:
       - feature/network-domain-resolution
       - feature/network-service-insights
       - feature/web-tls-cookie-analysis
+      - feature/code-dependency-insights
   pull_request:
     paths:
       - 'api/scans.py'

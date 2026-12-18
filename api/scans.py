@@ -342,68 +342,160 @@ def line_number(text, pattern, flags=0):
     match = re.search(pattern, text, flags)
     return text.count("\n", 0, match.start()) + 1 if match else None
 
+
+def structured_finding(items, filename, rule, title, severity, line, recommendation, validation,
+                       *, reference=None, confidence="heuristic"):
+    """Report location without copying potentially sensitive source lines."""
+    item = {"title": title, "severity": severity, "file": filename[:120],
+            "line": line, "rule_id": rule, "confidence": confidence,
+            "evidence": f"Rule {rule} matched {filename[:120]} at line {line}; source values omitted.",
+            "recommendation": recommendation, "validation": validation}
+    if reference:
+        item["reference"] = reference
+    items.append(item)
+
+
+def osv_severity(advisory):
+    """Only trust an explicit text severity; CVSS vector strings are not numeric scores."""
+    label = (advisory.get("database_specific") or {}).get("severity", "")
+    if not isinstance(label, str):
+        return "unknown"
+    names = {"CRITICAL": "critical", "HIGH": "high", "MODERATE": "medium",
+             "MEDIUM": "medium", "LOW": "low", "INFO": "info"}
+    return names.get(label.strip().upper(), "unknown")
+
+
+def osv_fixed_versions(advisory, package):
+    fixed = []
+    for affected in advisory.get("affected", []) or []:
+        pkg = affected.get("package") or {}
+        if pkg.get("name", "").lower() != package["name"].lower() or pkg.get("ecosystem") != package["ecosystem"]:
+            continue
+        for item in affected.get("ranges", []) or []:
+            for event in item.get("events", []) or []:
+                version = event.get("fixed")
+                if version and version not in fixed:
+                    fixed.append(str(version)[:80])
+    return fixed[:3]
+
+
 def source_scan(filename, text):
-    findings, queries = [], []
+    findings = []
+    # Regex heuristics: these suggest a manual review, not a proven exploit.
     rules = [
-        ("Embedded private key", r"-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----", "high", "Remove the key from source and rotate it immediately."),
-        ("Hard-coded credential-like value", r"(?i)(?:api[_-]?key|secret|token|password)\s*[:=]\s*['\"][^'\"]{12,}['\"]", "high", "Move secrets to a secret manager and rotate any real credential."),
-        ("Dynamic code execution", r"\b(?:eval|exec)\s*\(", "high", "Avoid evaluating untrusted text as code; use a constrained parser."),
-        ("Unsafe Python deserialization", r"\bpickle\.loads?\s*\(", "high", "Do not deserialize untrusted data with pickle."),
-        ("Unsafe YAML loading", r"\byaml\.load\s*\(", "medium", "Use yaml.safe_load for untrusted YAML."),
-        ("TLS certificate verification disabled", r"(?:verify\s*=\s*False|NODE_TLS_REJECT_UNAUTHORIZED\s*['\"]?\s*[:=]\s*['\"]?0)", "medium", "Keep certificate verification enabled."),
-        ("Potential DOM injection sink", r"\.innerHTML\s*=", "medium", "Sanitize untrusted data or use textContent instead."),
-        ("Shell command execution", r"(?:os\.system\s*\(|shell\s*=\s*True)", "high", "Avoid shell command construction; pass an argument array and validate inputs."),
+        ("CODE-001", "Embedded private key", r"-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----", "high",
+         "Remove exposed keys and rotate credentials; use a secret manager."),
+        ("CODE-002", "Hard-coded credential-like value",
+         r"(?i)(?:api[_-]?key|secret|token|password)\s*[:=]\s*['\"][^'\"]{12,}['\"]",
+         "high", "Move hard-coded credentials to a secret store and rotate actual secrets."),
+        ("CODE-003", "Dynamic code execution", r"\b(?:eval|exec)\s*\(", "medium",
+         "Avoid evaluating untrusted expressions; prefer safe parsers."),
+        ("CODE-004", "Unsafe Python deserialization", r"\bpickle\.loads?\s*\(", "high",
+         "Never deserialize untrusted pickle content."),
+        ("CODE-005", "Unsafe YAML loading", r"\byaml\.load\s*\(", "medium",
+         "Use safe_load when input is not trusted."),
+        ("CODE-006", "TLS verification disabled",
+         r"(?:verify\s*=\s*False|NODE_TLS_REJECT_UNAUTHORIZED\s*['\"]?\s*[:=]\s*['\"]?0)",
+         "medium", "Validate TLS certificates in deployed applications."),
+        ("CODE-007", "DOM HTML injection sink", r"\.innerHTML\s*=", "medium",
+         "Use safe DOM APIs, or sanitize untrusted input before setting innerHTML."),
+        ("CODE-008", "Shell command execution", r"(?:os\.system\s*\(|shell\s*=\s*True)",
+         "medium", "Use a fixed argument array and avoid invoking a shell with untrusted input."),
     ]
-    for title, pattern, severity, fix in rules:
-        line = line_number(text, pattern)
-        if line:
-            add_finding(findings, title, severity, "Heuristic match at line " + str(line) + "; matched text is not copied into the report.", fix,
-                        "Static pattern check only; manually review the surrounding code.")
-    base = os.path.basename(filename).lower()
+    for rule_id, title, pattern, severity, fix in rules:
+        for hit in list(re.finditer(pattern, text))[:3]:
+            line = text.count("\n", 0, hit.start()) + 1
+            structured_finding(findings, filename, rule_id, title, severity, line, fix,
+                               "Static pattern check. Review code context to confirm whether the input is untrusted.")
+
     packages = []
+    base = os.path.basename(filename).lower()
     if base == "requirements.txt":
-        for line in text.splitlines():
-            match = re.match(r"\s*([A-Za-z0-9_.-]+)\s*==\s*([A-Za-z0-9_.+-]+)", line)
+        for lineno, row in enumerate(text.splitlines(), 1):
+            if not row.strip() or row.lstrip().startswith(("#", "-", ".")):
+                continue
+            match = re.match(r"\s*([A-Za-z0-9_.-]+)\s*==\s*([A-Za-z0-9_.+-]+)\s*(?:#.*)?$", row)
             if match:
-                packages.append({"name":match.group(1),"version":match.group(2),"ecosystem":"PyPI"})
+                packages.append({"name": match.group(1), "version": match.group(2), "ecosystem": "PyPI", "line": lineno})
+            elif re.match(r"\s*[A-Za-z0-9_.-]+\s*(?:[><=!~]|\[|$)", row):
+                structured_finding(findings, filename, "DEP-001", "Dependency not exactly pinned",
+                                   "info", lineno,
+                                   "Use a lockfile or an exact resolved dependency version for advisory analysis.",
+                                   "Advisory lookup skipped because the resolved version is unknown.")
     elif base == "package.json":
         try:
-            manifest = json.loads(text)
+            parsed = json.loads(text)
             for group in ("dependencies", "devDependencies"):
-                for name, version in (manifest.get(group) or {}).items():
+                deps = parsed.get(group) or {}
+                if not isinstance(deps, dict):
+                    continue
+                for name, version in list(deps.items())[:100]:
                     version = str(version).strip()
-                    if re.fullmatch(r"v?\d+\.\d+\.\d+(?:[-+][A-Za-z0-9.-]+)?", version):
-                        packages.append({"name":name,"version":version.lstrip("v"),"ecosystem":"npm"})
-                    elif version:
-                        add_finding(findings, "Dependency version is not pinned: " + str(name), "info",
-                                    "Manifest uses a version range instead of an exact version.",
-                                    "Use a lockfile and scan the resolved dependency versions.",
-                                    "Exact-version advisory lookup was skipped for this range.")
-        except (json.JSONDecodeError, AttributeError):
-            add_finding(findings, "Invalid package.json", "low", "The manifest could not be parsed as JSON.",
-                        "Fix the JSON syntax and scan again.", "Manifest parsing failed.")
+                    line = line_number(text, re.escape(json.dumps(name)) + r"\s*:")
+                    if re.fullmatch(r"\d+\.\d+\.\d+(?:[-+][A-Za-z0-9.-]+)?", version):
+                        packages.append({"name": name, "version": version, "ecosystem": "npm", "line": line})
+                    else:
+                        structured_finding(findings, filename, "DEP-001", "Dependency not exactly pinned",
+                                           "info", line or 1,
+                                           "Use a lockfile and scan the resolved version rather than a range.",
+                                           "Advisory lookup skipped for this dependency's version range.")
+        except (json.JSONDecodeError, AttributeError, TypeError):
+            structured_finding(findings, filename, "DEP-002", "Invalid package.json", "low", 1,
+                               "Correct the manifest JSON and retry.", "Manifest parsing failed.")
+    if len(packages) > 25:
+        add_finding(findings, "Dependency lookup limited", "info",
+                    f"Only the first 25 of {len(packages)} exact package versions were queried.",
+                    "Scan the complete resolved dependency inventory using a dedicated dependency scanner.",
+                    "Resource-bounded educational API.")
+    packages = packages[:25]
+
     if packages:
-        packages = packages[:25]
-        request_body = {"queries":[{"package":{"name":p["name"],"ecosystem":p["ecosystem"]},"version":p["version"]} for p in packages]}
+        reqbody = {"queries": [{"package": {"name": p["name"], "ecosystem": p["ecosystem"]},
+                                "version": p["version"]} for p in packages]}
         try:
-            request = urllib.request.Request("https://api.osv.dev/v1/querybatch", data=json.dumps(request_body).encode(),
-                                             headers={"Content-Type":"application/json","User-Agent":"Nexora-VulnScan/1.0"}, method="POST")
-            with urllib.request.urlopen(request, timeout=5) as response:
+            req = urllib.request.Request("https://api.osv.dev/v1/querybatch",
+                                         data=json.dumps(reqbody).encode(),
+                                         headers={"Content-Type": "application/json", "User-Agent": "Nexora-VulnScan/1.2"},
+                                         method="POST")
+            with urllib.request.urlopen(req, timeout=4) as response:
                 results = json.loads(response.read(128000)).get("results", [])
-            for package, result in zip(packages, results):
-                for vuln in (result or {}).get("vulns", [])[:5]:
-                    advisory = vuln.get("id", "OSV advisory")
-                    severity = "high" if "CVE-" in advisory.upper() else "medium"
-                    add_finding(findings, advisory + " affects " + package["name"] + " " + package["version"], severity,
-                                "OSV returned advisory " + advisory + " for this exact package version.",
-                                "Review the advisory and upgrade to a fixed version when available.",
-                                "Exact-version lookup via OSV; verify applicability before remediation.")
-        except (urllib.error.URLError, TimeoutError, ValueError, OSError):
+            details_cache = {}
+            lookups = 0
+            for p, result in zip(packages, results):
+                for stub in (result or {}).get("vulns", [])[:3]:
+                    advisory_id = str(stub.get("id", ""))
+                    if not re.fullmatch(r"[A-Za-z0-9_.-]{3,100}", advisory_id):
+                        continue
+                    if advisory_id not in details_cache and lookups < 3:
+                        lookups += 1
+                        detail_url = "https://api.osv.dev/v1/vulns/" + advisory_id
+                        try:
+                            with urllib.request.urlopen(detail_url, timeout=3) as response:
+                                details_cache[advisory_id] = json.loads(response.read(100000))
+                        except (urllib.error.URLError, TimeoutError, ValueError, OSError, json.JSONDecodeError):
+                            details_cache[advisory_id] = {}
+                    detail = details_cache.get(advisory_id) or {}
+                    severity = osv_severity(detail)
+                    fixed = osv_fixed_versions(detail, p)
+                    item = {"title": f"{advisory_id} affects {p['name']} {p['version']}",
+                            "severity": severity, "file": filename[:120],
+                            "line": p["line"], "rule_id": "OSV-ADVISORY",
+                            "confidence": "OSV exact-version match",
+                            "reference": "https://osv.dev/vulnerability/" + advisory_id,
+                            "evidence": f"OSV returned {advisory_id} for {p['ecosystem']} {p['name']} {p['version']}.",
+                            "recommendation": ("Review advisory and update to a fixed version when applicable"
+                                               + (": " + ", ".join(fixed) if fixed else ".")
+                                               + " Verify compatibility."),
+                            "validation": ("OSV advisory match; severity unknown if detail is unavailable. "
+                                           "Applicability and exploitability were not verified.")}
+                    findings.append(item)
+        except (urllib.error.URLError, TimeoutError, ValueError, OSError, json.JSONDecodeError):
             add_finding(findings, "Dependency advisory lookup unavailable", "info",
-                        "The OSV service did not respond within the scan limit.",
-                        "Retry later or inspect the manifest with OSV directly.",
-                        "Source pattern checks still completed; no dependency advisory conclusion is available.")
+                        "OSV batch API did not respond or returned malformed data.",
+                        "Retry or inspect pinned packages using OSV directly.",
+                        "Static source rules completed; no dependency security conclusion is available.")
     return findings
+
 
 def container_scan(text):
     findings = []
