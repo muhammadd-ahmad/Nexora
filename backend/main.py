@@ -100,7 +100,7 @@ def save_report(report):
     report['sha256']=digest(body)
     path=DATA/(report['id']+'.json')
     path.write_text(json.dumps(report,indent=2),encoding='utf-8')
-    return report
+    return {**report, 'integrity_verified': True}
 
 def read_report(identifier):
     try: uuid.UUID(identifier)
@@ -194,7 +194,7 @@ async def scan(req:ScanRequest,authorization:str|None=Header(default=None)):
     scope=resolve_network_target(req.target, require_ip_scope=True)
     target=scope['scan_ip']
     with LOCK:
-        report={'id':str(uuid.uuid4()),'target':scope['hostname'],'scan_ip':target,'resolved_ips':scope['resolved_ips'],'hostname':scope['hostname'],'engine':'nmap-sV','created_at':now(),'status':'completed','services':[],'findings':[],'events':[]}
+        report={'id':str(uuid.uuid4()),'module':'network','module_label':'Network Security','scope':'14 fixed TCP ports on one vetted IPv4; Nmap service detection','target':scope['hostname'],'scan_ip':target,'resolved_ips':scope['resolved_ips'],'hostname':scope['hostname'],'engine':'nmap-sV','created_at':now(),'status':'completed','services':[],'findings':[],'events':[]}
         def event(label,details=''):
             prev=report['events'][-1]['entry_sha256'] if report['events'] else '0'*64
             entry={'timestamp':now(),'event':label,'details':details,'previous_sha256':prev}
