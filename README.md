@@ -9,7 +9,7 @@ A coursework-focused vulnerability assessment dashboard with five bounded module
 - **Vercel:** static landing page and dashboard (`index.html`, `dashboard.html`, `app.js`). It no longer hosts Python scanner routes.
 - **FastAPI:** `backend/main.py` serves `/health`, `/scans` and `/scans/{id}` for all five modules.
 - **Existing rules:** `backend/heuristics.py` contains the original scanners (migrated from the Vercel API).
-- **Real scanner engines:** `backend/engines.py` integrates Semgrep, Trivy **config** and Checkov when installed and explicitly enabled. Nmap powers network scans, while Web uses bounded pinned HTTP/TLS checks. ZAP baseline is a separate opt-in **localhost-only** lab tool.
+- **Real scanner engines:** `backend/engines.py` integrates Semgrep, Trivy Dockerfile **config** and separately allowlisted image **CVE** scans, and Checkov when installed and explicitly enabled. Nmap powers network scans, while Web uses bounded pinned HTTP/TLS checks. ZAP baseline is a separate opt-in **localhost-only** lab tool.
 
 See **[Engine Integration Guide](ENGINE_INTEGRATION_GUIDE.md)** for exact setup, requirements, and security limits.
 
