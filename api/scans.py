@@ -602,22 +602,194 @@ def container_scan(text, filename="Dockerfile"):
     return findings
 
 
-def cloud_scan(text):
+def hcl_resource_blocks(text):
+    """Extract bounded Terraform resource blocks; no HCL evaluation or provider calls."""
+    pattern = re.compile(r'(?m)^\s*resource\s+"([^"]+)"\s+"([^"]+)"\s*{')
+    for match in pattern.finditer(text):
+        depth, end = 0, None
+        # Simplified brace matching; expression interpolation may make complex HCL
+        # require a dedicated parser. Keep results explicitly heuristic.
+        for i in range(match.end() - 1, len(text)):
+            if text[i] == "{":
+                depth += 1
+            elif text[i] == "}":
+                depth -= 1
+                if depth == 0:
+                    end = i + 1
+                    break
+        if end:
+            yield {"type": match.group(1).lower(), "name": match.group(2),
+                   "text": text[match.start():end], "start": match.start()}
+
+
+def cloud_scan(text, filename="main.tf"):
+    """Context-limited IaC heuristics; never execute templates or read cloud credentials."""
     findings = []
-    checks = [
-        ("Public network ingress", r"(?is)(?:ingress|ingress_rule|security_group).*?0\.0\.0\.0/0|0\.0\.0\.0/0.*?(?:ingress|security_group)", "high", "Restrict ingress CIDRs to the minimum trusted source ranges."),
-        ("Wildcard IAM permissions", r"(?is)(?:Action|actions)\s*[:=]\s*(?:\[\s*)?['\"]\*['\"]", "high", "Replace wildcard actions and resources with least-privilege permissions."),
-        ("Storage public access enabled", r"(?i)(?:public-read|block_public_(?:acls|policy)\s*=\s*false|publicaccessblockconfiguration\s*:\s*false)", "high", "Block public access unless it is explicitly required and reviewed."),
-        ("Encryption disabled", r"(?i)(?:encrypted|encryption)\s*[:=]\s*false", "medium", "Enable encryption at rest for supported resources."),
-        ("Privileged workload", r"(?i)privileged\s*:\s*true", "high", "Avoid privileged containers; remove unnecessary host capabilities."),
-        ("Host filesystem mount", r"(?i)hostPath\s*:", "medium", "Avoid hostPath mounts unless required and narrowly scoped."),
-    ]
-    for title, pattern, severity, fix in checks:
-        n = line_number(text, pattern)
-        if n:
-            add_finding(findings, title, severity, "Configuration pattern near line " + str(n) + ".", fix,
-                        "Static text rule; deployed cloud configuration was not queried.")
+    seen = set()
+
+    def emit(rule, title, severity, pos, fix, validation, *, context=None):
+        line = text.count("\n", 0, max(0, pos)) + 1
+        identity = (rule, line)
+        if identity in seen:
+            return
+        seen.add(identity)
+        structured_finding(findings, filename, rule, title, severity, line, fix, validation)
+        if context:
+            findings[-1]["resource_type"] = context[:100]
+
+    def flag_patterns(chunk, pos, rtype, *, is_json=False):
+        lower = rtype.lower()
+        ingress_resource = any(x in lower for x in ("security_group_rule", "security_group", "firewall", "ingress_rule"))
+        ingress_setting = (bool(re.search(r'\btype\s*=\s*["\']ingress["\']', chunk, re.I))
+                           or bool(re.search(r'\bingress\s*{[^}]*', chunk, re.I | re.S))
+                           or "ingress" in lower)
+        public_ip = re.search(r'0\.0\.0\.0/0|::/0', chunk)
+        if ingress_resource and ingress_setting and public_ip:
+            # For explicit ingress { } prefer checking CIDRs inside the ingress stanza.
+            if not (re.search(r'\bingress\s*{', chunk) and
+                    not re.search(r'\bingress\s*{[^}]*?(?:0\.0\.0\.0/0|::/0)', chunk, re.S) and
+                    not re.search(r'\btype\s*=\s*["\']ingress["\']', chunk)):
+                emit("IAC-001", "Unrestricted inbound network range", "high",
+                     pos + public_ip.start(),
+                     "Restrict ingress ranges to explicitly trusted CIDRs; review intended public endpoints.",
+                     "Static configuration observation; effective firewall rules were not queried.", context=rtype)
+        if any(x in lower for x in ("iam", "policy")):
+            match = re.search(r'\b(?:actions?|Action)\b\s*[:=]\s*(?:\[\s*)?["\']\*["\']', chunk, re.I)
+            if match:
+                emit("IAC-002", "Wildcard IAM actions", "high", pos + match.start(),
+                     "Specify the minimum API actions needed for this role/policy.",
+                     "Wildcard action string observed; effective granted permissions were not evaluated.", context=rtype)
+        if any(x in lower for x in ("bucket", "storage", "s3", "gcs")):
+            match = re.search(r'\b(?:acl)\b\s*[:=]\s*["\']public-read(?:-write)?["\']|'
+                              r'\bblock_public_(?:acls|policy)\b\s*[:=]\s*false', chunk, re.I)
+            if match:
+                emit("IAC-003", "Storage public access configuration", "high",
+                     pos + match.start(),
+                     "Block public access unless explicitly required and documented.",
+                     "Static IaC rule; inheritance and effective cloud permissions were not checked.", context=rtype)
+        if any(x in lower for x in ("bucket", "storage", "s3", "ebs", "rds", "disk", "volume")):
+            match = re.search(r'\b(?:encrypted|encryption)\b\s*[:=]\s*false\b', chunk, re.I)
+            if match:
+                emit("IAC-004", "Storage encryption disabled", "medium",
+                     pos + match.start(), "Enable encryption at rest where supported.",
+                     "Static configuration rule; provider defaults and runtime state were not checked.", context=rtype)
+        if any(x in lower for x in ("kubernetes", "pod", "deployment", "container", "workload")):
+            match = re.search(r'\bprivileged\b\s*[:=]\s*true\b', chunk, re.I)
+            if match:
+                emit("IAC-005", "Privileged workload", "high", pos + match.start(),
+                     "Remove privileged mode and grant only required capabilities.",
+                     "Text configuration rule; actual workload configuration not queried.", context=rtype)
+            match = re.search(r'\bhostPath\s*:', chunk, re.I)
+            if match:
+                emit("IAC-006", "Host filesystem mount", "medium", pos + match.start(),
+                     "Use restricted volumes and avoid unnecessary hostPath mounts.",
+                     "Static YAML/JSON key check; actual pod permissions unknown.", context=rtype)
+
+    base = os.path.basename(filename).lower()
+    if base.endswith(".tf") or base.endswith(".hcl"):
+        blocks = list(hcl_resource_blocks(text))
+        for block in blocks:
+            flag_patterns(block["text"], block["start"], block["type"])
+        if not blocks:
+            add_finding(findings, "No Terraform resource blocks identified", "info",
+                        "No resource declarations were recognized in this text.",
+                        "Provide the Terraform source with resource blocks.",
+                        "HCL syntax and modules were not fully parsed.")
+    elif base.endswith(".json"):
+        try:
+            parsed = json.loads(text)
+        except json.JSONDecodeError:
+            structured_finding(findings, filename, "IAC-000", "Invalid JSON", "low", 1,
+                               "Fix JSON syntax and retry.", "JSON parsing failed; no cloud policy result.")
+            return findings
+        def walk(node, path=()):
+            if isinstance(node, dict):
+                context = "/".join(path).lower()
+                if len(path) > 25:
+                    return
+                for key, value in node.items():
+                    here = path + (str(key),)
+                    key_lower = str(key).lower()
+                    key_pos = text.find(json.dumps(str(key)))
+                    pos = key_pos if key_pos >= 0 else 0
+                    if key_lower in ("action", "actions") and (
+                        value == "*" or isinstance(value, list) and "*" in value):
+                        emit("IAC-002", "Wildcard IAM actions", "high", pos,
+                             "Use least-privilege action permissions.",
+                             "Static JSON permission check; effective IAM policy not evaluated.",
+                             context="IAM policy")
+                    if key_lower in ("block_public_acls", "block_public_policy") and value is False:
+                        emit("IAC-003", "Storage public access guard disabled", "high", pos,
+                             "Enable public access blocking where applicable.",
+                             "Static JSON rule; effective cloud policy not queried.",
+                             context="storage")
+                    if key_lower in ("encrypted", "encryption") and value is False and (
+                        any(x in context for x in ("storage", "volume", "bucket", "disk", "s3", "rds"))):
+                        emit("IAC-004", "Storage encryption disabled", "medium", pos,
+                             "Enable encryption at rest.",
+                             "Static JSON rule; cloud resource configuration not queried.",
+                             context="storage")
+                    if key_lower == "privileged" and value is True:
+                        emit("IAC-005", "Privileged workload", "high", pos,
+                             "Disable privileged containers where possible.",
+                             "Static JSON rule; workload not deployed or queried.",
+                             context="container")
+                    if key_lower == "hostpath":
+                        emit("IAC-006", "Host filesystem mount", "medium", pos,
+                             "Avoid mounting host paths unless strictly required.",
+                             "Static JSON rule; mount privileges not verified.",
+                             context="container")
+                    if key_lower in ("cidr_blocks", "cidr_ipv4", "source_ranges", "cidr") and (
+                        value in ("0.0.0.0/0", "::/0") if isinstance(value, str)
+                        else isinstance(value, list) and any(x in ("0.0.0.0/0", "::/0") for x in value)):
+                        if "ingress" in context or "security_group" in context or "inbound" in context:
+                            emit("IAC-001", "Unrestricted inbound network range", "high", pos,
+                                 "Narrow inbound ranges to approved sources.",
+                                 "Static JSON rule; actual ingress reachability not tested.",
+                                 context="security_group")
+                    walk(value, here)
+            elif isinstance(node, list):
+                for value in node[:100]:
+                    walk(value, path)
+        walk(parsed)
+    else:
+        # YAML is checked per-line with a small indentation-aware context stack.
+        stack = []
+        for lineno, raw in enumerate(text.splitlines(), 1):
+            stripped = raw.strip()
+            if not stripped or stripped.startswith("#"):
+                continue
+            indent = len(raw) - len(raw.lstrip())
+            while stack and stack[-1][0] >= indent:
+                stack.pop()
+            head = re.match(r'[- ]*([A-Za-z0-9_-]+)\s*:', stripped)
+            context = "/".join(x[1] for x in stack).lower()
+            pos = sum(len(x) + 1 for x in text.splitlines()[:lineno-1])
+            if re.search(r'(?:0\.0\.0\.0/0|::/0)', stripped) and (
+                "ingress" in context or "inbound" in context or "securitygroup" in context):
+                emit("IAC-001", "Unrestricted inbound network range", "high", pos,
+                     "Restrict inbound CIDRs.", "Static YAML observation only.", context=context)
+            if re.search(r'(?i)\b(?:action|actions)\s*:\s*(?:\[\s*)?["\']?\*["\']?', stripped):
+                emit("IAC-002", "Wildcard IAM actions", "high", pos,
+                     "Restrict action permissions to the minimum needed.",
+                     "Static YAML observation only.", context=context)
+            if re.search(r'(?i)\bblock_public_(?:acls|policy)\s*:\s*false\b', stripped):
+                emit("IAC-003", "Storage public access guard disabled", "high", pos,
+                     "Enable block-public-access controls.", "Static YAML observation only.", context=context)
+            if re.search(r'(?i)\b(?:encryption|encrypted)\s*:\s*false\b', stripped) and any(
+                x in context for x in ("storage", "bucket", "volume", "disk", "s3")):
+                emit("IAC-004", "Storage encryption disabled", "medium", pos,
+                     "Enable encryption at rest.", "Static YAML observation only.", context=context)
+            if re.search(r'(?i)\bprivileged\s*:\s*true\b', stripped):
+                emit("IAC-005", "Privileged workload", "high", pos,
+                     "Avoid privileged containers.", "Static YAML observation only.", context=context)
+            if re.search(r'\bhostPath\s*:', stripped):
+                emit("IAC-006", "Host filesystem mount", "medium", pos,
+                     "Prefer non-hostPath volumes.", "Static YAML observation only.", context=context)
+            if head:
+                stack.append((indent, head.group(1).lower()))
     return findings
+
 
 def analyze(data):
     module = data.get("module", "network")
@@ -656,8 +828,8 @@ def analyze(data):
             findings = container_scan(text, filename)
             detail = "Multi-stage-aware Dockerfile checks for final USER, base images, build secrets and risky commands. No image layer scanning."
         else:
-            findings = cloud_scan(text)
-            detail = "Static Terraform, YAML, or JSON policy patterns; no cloud account was accessed."
+            findings = cloud_scan(text, filename)
+            detail = "Context-limited Terraform/JSON/YAML rules with line, resource and recommendation; no cloud account access."
     return module, label, services, findings, detail, events, network_info
 
 class handler(BaseHTTPRequestHandler):
