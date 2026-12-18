@@ -6,6 +6,7 @@ on:
       - feature/network-service-insights
       - feature/web-tls-cookie-analysis
       - feature/code-dependency-insights
+      - feature/dockerfile-hardening
   pull_request:
     paths:
       - 'api/scans.py'
