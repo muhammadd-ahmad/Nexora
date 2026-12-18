@@ -15,7 +15,7 @@
 | Network | Nmap TCP connect + service detection | — | 14 fixed TCP ports; vetted public IPv4 |
 | Web | Pinned HTTP HEAD + verified TLS + cookie/header checks | ZAP passive **manual localhost only** | No redirects, crawling or exploitation in hosted API |
 | Code | Existing static rules + OSV | Semgrep OSS with local rules | No source execution; file size cap |
-| Container | Existing Dockerfile rules | Trivy **config** | No image packages/CVE database scan yet |
+| Container | Existing Dockerfile rules | Trivy **config** and optional image CVE scanning | Image pulls require exact server-side image allowlisting |
 | Cloud & IaC | Existing contextual rules | Checkov | Static Terraform/Kubernetes/JSON; no cloud login |
 
 ## Local backend — lightweight mode (no Docker required)
@@ -49,10 +49,10 @@ docker compose -f docker-compose.engines.yml up --build
 ```
 
 3. Start the frontend as above and configure Settings to use `http://127.0.0.1:8000`.
-4. Run **Code**, **Container**, or **Cloud** with one of the harmless files in `test-samples/`. 
+4. Run **Code**, **Container**, or **Cloud** with one of the harmless files in `test-samples/`. For image CVEs, add an exact image reference to `ALLOWED_IMAGE_REFERENCES` in `.env`, then select **Container Security** and enter that image reference in the optional field. It pulls container content only with explicit permission and an installed Trivy binary. 
 5. Check each report's **Real engine** status. It must say `completed`, not `disabled`, `unavailable` or `failed`, before claiming the CLI actually ran.
 
-The image installs Semgrep, Checkov and Trivy alongside Nmap. It uses local Semgrep YAML rules to avoid sending source to the remote registry. Trivy may need to download a policy bundle the first time and could time out; retry only after confirming runtime networking and cache permissions. The CLI binaries are never run with arbitrary flags supplied by website users.
+The image installs Semgrep, Checkov and Trivy alongside Nmap. Image CVE lookups may download image layers and vulnerability databases; ensure enough network, disk, memory and registry authorization. It uses local Semgrep YAML rules to avoid sending source to the remote registry. Trivy may need to download a policy bundle the first time and could time out; retry only after confirming runtime networking and cache permissions. The CLI binaries are never run with arbitrary flags supplied by website users.
 
 **Important:** The full engine Docker build has not been executed in GitHub CI. Python tests mock the CLI output and do not verify the heavyweight tool installations. Docker images should be reviewed, version-pinned and scanned before internet-facing production use.
 
@@ -78,6 +78,7 @@ For a publicly reachable **full engine** backend, deploy `backend/Dockerfile.eng
 - `POST /scans` with `{"action":"resolve","target":"https://authorized-lab.example"}`: DNS preview, requires bearer key.
 - `POST /scans` with `{"module":"network"|"web","target":"approved-hostname-or-ip","consent":true}`: authorized network/web scan.
 - `POST /scans` with `{"module":"code"|"container"|"cloud","filename":"main.py","content":"...","consent":true}`: bounded static scan with optional CLI.
+- `POST /scans` with `{"module":"container","image_ref":"docker.io/library/alpine:3.20","consent":true}`: **only** when full engines are enabled **and** the exact reference is in `ALLOWED_IMAGE_REFERENCES`; runs actual Trivy image package vulnerability assessment.
 - `GET /scans` and `GET /scans/{id}`: history and evidence. JSON reports contain `sha256` and `integrity_verified`. Reports are local and ephemeral by default.
 
 All `/scans` operations require `Authorization: Bearer <private-api-key>`.
