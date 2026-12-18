@@ -65,6 +65,79 @@ def scoped_web_target(value):
         raise PermissionError("The domain must resolve only to public IPv4 addresses.")
     return host, addresses
 
+
+def network_target_info(value, require_ip_scope=False):
+    """Resolve a scoped hostname and pin the eventual scan to a vetted IPv4.
+
+    Domain authorization alone never authorizes scanning the domain's provider/CDN
+    addresses. Every resolved IPv4 must also be explicitly allowlisted.
+    """
+    raw = str(value or "").strip()
+    if not raw or len(raw) > 2048:
+        raise ValueError("Enter an approved IPv4, hostname, or HTTP(S) URL.")
+    if "://" in raw:
+        try:
+            parsed = urlsplit(raw)
+            if parsed.scheme.lower() not in ("http", "https") or not parsed.hostname:
+                raise ValueError("Only HTTP(S) URLs are supported.")
+            if parsed.username is not None or parsed.password is not None:
+                raise ValueError("URLs containing credentials are not allowed.")
+            _ = parsed.port  # Reject invalid port formats even though scanning ignores ports.
+            host = parsed.hostname
+        except ValueError as exc:
+            raise ValueError(str(exc) or "Invalid URL.") from exc
+    else:
+        if re.search(r"[/@?#:\\\s]", raw):
+            raise ValueError("Use an IPv4 address, hostname, or full HTTP(S) URL.")
+        host = raw
+    try:
+        addr = ipaddress.ip_address(host)
+    except ValueError:
+        addr = None
+    if addr is not None:
+        target = scoped_ip(str(addr))
+        return {"hostname": target, "resolved_ips": [target], "scan_ip": target,
+                "authorized": True, "reason": "Public IPv4 is explicitly allowlisted."}
+
+    try:
+        host = host.rstrip(".").encode("idna").decode("ascii").lower()
+    except UnicodeError as exc:
+        raise ValueError("Invalid hostname.") from exc
+    label = r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?"
+    if (len(host) > 253 or not re.fullmatch(label + r"(?:\." + label + r")+", host)
+            or re.fullmatch(r"[0-9.]+", host)):
+        raise ValueError("Enter a valid hostname or public IPv4 address.")
+
+    allowed = {entry.strip().rstrip(".").lower()
+               for entry in os.getenv("ALLOWED_TARGETS", "").split(",") if entry.strip()}
+    if not allowed:
+        raise RuntimeError("Server scan scope is not configured.")
+    if host not in allowed:
+        raise PermissionError("Hostname is not on the server-side authorized allowlist.")
+    try:
+        answers = socket.getaddrinfo(host, None, socket.AF_INET, socket.SOCK_STREAM)
+    except OSError as exc:
+        raise ValueError("Approved hostname could not be resolved to IPv4.") from exc
+    addresses = sorted({answer[4][0] for answer in answers},
+                       key=lambda ip: int(ipaddress.IPv4Address(ip)))
+    if not addresses or len(addresses) > 32:
+        raise ValueError("No IPv4 records found, or DNS returned too many addresses.")
+    if any(not ipaddress.ip_address(ip).is_global for ip in addresses):
+        raise PermissionError("Approved host resolves to a non-public IPv4 address.")
+    unapproved = [ip for ip in addresses if ip not in allowed]
+    authorized = not unapproved
+    if require_ip_scope and not authorized:
+        raise PermissionError("The hostname's resolved IPs are not all explicitly allowlisted. "
+                              "Do not scan CDN/shared-provider IPs without separate authorization.")
+    return {"hostname": host, "resolved_ips": addresses,
+            "scan_ip": addresses[0] if authorized else None,
+            "authorized": authorized,
+            "reason": ("Hostname and all resolved IPv4 addresses are allowlisted."
+                       if authorized else
+                       "DNS resolved, but scanning is blocked: explicitly allowlist each IP only "
+                       "if its owner has authorized the scan.")}
+
+
 class PinnedHTTPConnection(http.client.HTTPConnection):
     def __init__(self, host, address, port, timeout=3):
         super().__init__(host, port, timeout=timeout)
@@ -242,19 +315,20 @@ def analyze(data):
     module = data.get("module", "network")
     if module not in MODULES:
         raise ValueError("Choose one of the five supported scanner modules.")
-    findings, services, events = [], [], []
+    findings, services, events, network_info = [], [], [], {}
     if module in ("network", "web"):
         if module == "network":
-            target = scoped_ip(data.get("target", ""))
+            network_info = network_target_info(data.get("target", ""), require_ip_scope=True)
+            target = network_info["scan_ip"]  # A literal vetted IP, never a DNS hostname.
             services, findings = port_scan(target)
-            detail = "Fixed TCP port list; no exploitation."
+            detail = "Fixed TCP port list against one allowlisted resolved IPv4; no exploitation."
         else:
             target, addresses = scoped_web_target(data.get("target", ""))
             services, findings = web_headers(target, addresses)
             detail = "HTTP HEAD security-header checks on the approved hostname at ports 80 and 443; no crawling or exploitation."
             if not services:
                 events.append({"timestamp":now(),"event":"web_check.incomplete","details":"No reachable HTTP service or TLS verification failed."})
-        label = target
+        label = network_info["hostname"] if module == "network" else target
     else:
         text = data.get("content", "")
         if not isinstance(text, str) or not text.strip():
@@ -272,7 +346,7 @@ def analyze(data):
         else:
             findings = cloud_scan(text)
             detail = "Static Terraform, YAML, or JSON policy patterns; no cloud account was accessed."
-    return module, label, services, findings, detail, events
+    return module, label, services, findings, detail, events, network_info
 
 class handler(BaseHTTPRequestHandler):
     def out(self, status, data):
@@ -319,11 +393,17 @@ class handler(BaseHTTPRequestHandler):
             if length < 1 or length > 32768:
                 raise ValueError("Request must contain no more than 32 KB.")
             data = json.loads(self.rfile.read(length))
-            if not isinstance(data, dict) or data.get("consent") is not True:
+            if not isinstance(data, dict):
+                raise ValueError("Expected a JSON object.")
+            if data.get("action") == "resolve":
+                # Authenticated DNS-only preview. No TCP probes occur on this path.
+                self.out(200, network_target_info(data.get("target", "")))
+                return
+            if data.get("consent") is not True:
                 raise ValueError("Confirm that you are authorized to scan this target or content.")
             module = data.get("module", "network")
             if module == "network":
-                scoped_ip(data.get("target", ""))
+                network_target_info(data.get("target", ""), require_ip_scope=True)
             elif module == "web":
                 scoped_web_target(data.get("target", ""))
             if module in ("network", "web"):
@@ -345,7 +425,7 @@ class handler(BaseHTTPRequestHandler):
             self.out(400, {"detail":str(exc) or "Invalid request."})
             return
         try:
-            module, label, services, findings, scope, events = analyze(data)
+            module, label, services, findings, scope, events, network_info = analyze(data)
         except PermissionError as exc:
             self.out(403, {"detail":str(exc)})
             return
@@ -356,7 +436,7 @@ class handler(BaseHTTPRequestHandler):
             self.out(400, {"detail":str(exc) or "Invalid request."})
             return
         report = {"id":str(uuid.uuid4()),"module":module,"module_label":MODULES[module],"target":label,
-                  "scope":scope,"created_at":now(),"status":"completed","services":services,"findings":findings,"events":events}
+                  "scope":scope,"created_at":now(),"status":"completed","services":services,"findings":findings,"events":events, **network_info}
         previous = "0" * 64
         for event in report["events"]:
             event.setdefault("timestamp", now())
