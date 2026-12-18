@@ -7,6 +7,7 @@ on:
       - feature/web-tls-cookie-analysis
       - feature/code-dependency-insights
       - feature/dockerfile-hardening
+      - feature/cloud-iac-context-rules
   pull_request:
     paths:
       - 'api/scans.py'
