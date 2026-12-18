@@ -8,7 +8,7 @@ from unittest.mock import patch
 import uuid
 
 ROOT = Path(__file__).resolve().parents[1]
-api_spec = importlib.util.spec_from_file_location("nexora_service_api", ROOT / "api" / "scans.py")
+api_spec = importlib.util.spec_from_file_location("nexora_service_api", ROOT / "backend" / "heuristics.py")
 api = importlib.util.module_from_spec(api_spec)
 api_spec.loader.exec_module(api)
 
