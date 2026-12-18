@@ -17,6 +17,7 @@ class ScanRequest(BaseModel):
     module: str = "network"
     filename: str = "input.txt"
     content: str = ""
+    image_ref: str = ""
     consent: bool = False
     action: str | None = None
 
@@ -245,9 +246,18 @@ def scan(req: ScanRequest, authorization: str | None = Header(default=None)):
         raise HTTPException(400, 'Confirm you own or are authorized to assess this target/content.')
     if req.module not in ('network', 'web', 'code', 'container', 'cloud'):
         raise HTTPException(400, 'Unsupported scanner module.')
+    is_image = req.module == 'container' and bool(req.image_ref.strip())
     if req.module in ('network', 'web'):
         # Resolve and authorize *before* opening any external connection.
         scope = resolve_network_target(req.target, require_ip_scope=True)
+    elif is_image:
+        if req.content.strip():
+            raise HTTPException(400, 'Choose either an image reference or Dockerfile text, not both.')
+        permitted = {x.strip() for x in os.getenv('ALLOWED_IMAGE_REFERENCES', '').split(',') if x.strip()}
+        if req.image_ref.strip() not in permitted:
+            raise HTTPException(403, 'Image reference is not explicitly allowlisted.')
+        if os.getenv('ENABLE_REAL_ENGINES', '0') != '1':
+            raise HTTPException(503, 'Trivy image scanning is not enabled in this backend.')
     else:
         if not isinstance(req.content, str) or not req.content.strip() or len(req.content) > 25_000:
             raise HTTPException(400, 'Provide 1–25,000 characters of source/configuration text.')
@@ -263,7 +273,7 @@ def scan(req: ScanRequest, authorization: str | None = Header(default=None)):
             'module': req.module,
             'module_label': heuristics.MODULES[req.module],
             'target': scope['hostname'] if req.module in ('network', 'web') else
-                      f"{heuristics.MODULES[req.module]}: {raw_name}",
+                      (req.image_ref.strip() if is_image else f"{heuristics.MODULES[req.module]}: {raw_name}"),
             'scope': '', 'created_at': now(), 'status': 'completed',
             'services': [], 'findings': [], 'events': [],
         }
@@ -291,6 +301,18 @@ def scan(req: ScanRequest, authorization: str | None = Header(default=None)):
                     'scope': 'HEAD / on ports 80/443 with verified TLS; no redirects or crawling.',
                 })
                 event(report, 'web.completed', f"{len(checks)} HTTP/TLS checks.")
+            elif is_image:
+                outcome = engines.run_image_engine(req.image_ref.strip())
+                report['engine'] = 'trivy-image'
+                report['scope'] = 'Explicitly allowed container image package vulnerability scan (Trivy).'
+                report['engine_details'] = {
+                    'name': outcome['name'], 'status': outcome['status'],
+                    'reason': outcome['reason'], 'heuristics': 'not applicable',
+                }
+                report['findings'] = outcome['findings']
+                if outcome['status'] != 'completed':
+                    report['status'] = 'failed'
+                event(report, 'trivy-image.' + outcome['status'], outcome['reason'])
             else:
                 module, label, services, findings, detail, events, metadata = heuristics.analyze({
                     'module': req.module, 'filename': raw_name, 'content': req.content
