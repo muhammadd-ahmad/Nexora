@@ -88,6 +88,43 @@ class UnifiedBackendTests(unittest.TestCase):
         self.assertEqual(result.json()["web_checks"], checks)
         web.assert_called_once_with("lab.example.com", ["8.8.8.8"])
 
+    def test_image_not_allowlisted_never_invokes_registry(self):
+        with patch.object(main.engines, "run_image_engine") as engine:
+            response = self.client.post("/scans", headers=self.headers,
+                json={"module": "container", "consent": True,
+                      "image_ref": "docker.io/library/alpine:3.20"})
+        self.assertEqual(response.status_code, 403)
+        engine.assert_not_called()
+
+    def test_allowlisted_image_uses_real_trivy_adapter(self):
+        details = {"name": "trivy-image", "status": "completed",
+                   "findings": [{"title": "CVE test", "severity": "low",
+                                 "evidence": "synthetic test only", "recommendation": "update",
+                                 "validation": "mock"}], "reason": "mock result"}
+        with patch.dict(os.environ, {
+            "ALLOWED_IMAGE_REFERENCES": "docker.io/library/alpine:3.20",
+            "ENABLE_REAL_ENGINES": "1"}):
+            with patch.object(main.engines, "run_image_engine", return_value=details) as engine:
+                response = self.client.post("/scans", headers=self.headers,
+                    json={"module": "container", "consent": True,
+                          "image_ref": "docker.io/library/alpine:3.20"})
+        self.assertEqual(response.status_code, 200, response.text)
+        body = response.json()
+        self.assertEqual(body["engine_details"]["name"], "trivy-image")
+        self.assertEqual(body["engine_details"]["status"], "completed")
+        self.assertEqual(body["findings"][0]["title"], "CVE test")
+        self.assertTrue(body["integrity_verified"])
+        engine.assert_called_once_with("docker.io/library/alpine:3.20")
+
+    def test_image_mode_requires_engine_enabled(self):
+        with patch.dict(os.environ, {
+            "ALLOWED_IMAGE_REFERENCES": "docker.io/library/alpine:3.20",
+            "ENABLE_REAL_ENGINES": "0"}):
+            response = self.client.post("/scans", headers=self.headers,
+                json={"module": "container", "consent": True,
+                      "image_ref": "docker.io/library/alpine:3.20"})
+        self.assertEqual(response.status_code, 503)
+
     def test_unauthorized_hostname_rejected_before_http_request(self):
         with patch.object(main.heuristics, "web_headers") as external:
             result = self.client.post("/scans", headers=self.headers,
@@ -140,6 +177,23 @@ class EngineAdapterTests(unittest.TestCase):
             self.assertEqual(result["name"], "checkov")
             self.assertEqual(result["findings"][0]["line"], 3)
             self.assertIn("--framework", invoked.call_args.args[0])
+
+    def test_image_cve_severity_and_fixed_version_from_tool(self):
+        data = {"Results": [{"Vulnerabilities": [{
+            "VulnerabilityID": "CVE-2026-0001", "PkgName": "openssl",
+            "InstalledVersion": "1.0", "FixedVersion": "1.1",
+            "Severity": "HIGH", "PrimaryURL": "https://example.invalid/advisory"}]}]}
+        reports = engines.parse_trivy_image(data, "docker.io/library/alpine:3.20")
+        self.assertEqual(len(reports), 1)
+        self.assertEqual(reports[0]["severity"], "high")
+        self.assertIn("1.1", reports[0]["recommendation"])
+
+    def test_image_engine_unapproved_prevents_any_tool_call(self):
+        with patch.dict(os.environ, {"ENABLE_REAL_ENGINES": "1", "ALLOWED_IMAGE_REFERENCES": ""}):
+            with patch.object(engines, "run_cli") as invoked:
+                result = engines.run_image_engine("docker.io/library/alpine:3.20")
+        self.assertEqual(result["status"], "unauthorized")
+        invoked.assert_not_called()
 
     def test_file_extension_restricted(self):
         with patch.dict(os.environ, {"ENABLE_REAL_ENGINES": "1"}):
