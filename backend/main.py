@@ -100,7 +100,7 @@ def save_report(report):
     report['sha256']=digest(body)
     path=DATA/(report['id']+'.json')
     path.write_text(json.dumps(report,indent=2),encoding='utf-8')
-    return report
+    return {**report, 'integrity_verified': True}
 
 def read_report(identifier):
     try: uuid.UUID(identifier)
@@ -111,6 +111,74 @@ def read_report(identifier):
     expected=report.get('sha256')
     verified=(expected==digest({k:v for k,v in report.items() if k!='sha256'}))
     return {**report,'integrity_verified':verified}
+
+def parse_nmap_services(xml_output):
+    """Interpret Nmap -sV XML without confusing port guesses with probed versions."""
+    root = ET.fromstring(xml_output)
+    services = []
+    for node in root.findall('.//port'):
+        state = node.find('state')
+        if state is None or state.get('state') != 'open':
+            continue
+        service = node.find('service')
+        try:
+            port = int(node.get('portid', '0'))
+        except ValueError:
+            continue
+        if port < 1 or port > 65535:
+            continue
+        info = service.attrib if service is not None else {}
+        method = info.get('method', 'unknown')
+        method = method if method in ('probed', 'table') else 'unknown'
+        try:
+            confidence = int(info['conf']) if 'conf' in info else None
+        except (TypeError, ValueError):
+            confidence = None
+        if confidence is not None and not 0 <= confidence <= 10:
+            confidence = None
+        services.append({
+            'port': port,
+            'protocol': node.get('protocol', 'tcp')[:8],
+            'service': info.get('name', 'unknown')[:80],
+            'product': info.get('product', '')[:120],
+            'version': info.get('version', '')[:80],
+            'extra_info': info.get('extrainfo', '')[:160],
+            'detection_method': method,
+            'confidence': confidence,
+        })
+    return services
+
+EXPOSURE_GUIDANCE = {
+    21: ('FTP', 'Consider SFTP/FTPS if FTP is required; restrict exposure and disable anonymous access.'),
+    23: ('Telnet', 'Disable unencrypted Telnet and use SSH where possible.'),
+    445: ('SMB', 'Block access from untrusted networks and review SMB hardening.'),
+    3306: ('MySQL', 'Limit database connections to authorized application hosts.'),
+    5432: ('PostgreSQL', 'Limit database connections to authorized application hosts.'),
+    6379: ('Redis', 'Restrict access to trusted networks and enable authentication where applicable.'),
+}
+
+def service_exposure_findings(services):
+    """Exposure observations only; an open port or banner is not proof of a CVE."""
+    findings = []
+    for svc in services:
+        port = svc['port']
+        if port not in EXPOSURE_GUIDANCE:
+            continue
+        label, remedy = EXPOSURE_GUIDANCE[port]
+        # Only include fingerprint evidence when Nmap actually probed the service.
+        identified = ' '.join(x for x in (svc.get('product'), svc.get('version')) if x)
+        fingerprint = (f' Nmap probed fingerprint: {identified}.'
+                       if svc.get('detection_method') == 'probed' and identified else '')
+        findings.append({
+            'title': f'Review externally reachable {label} service (TCP {port})',
+            'severity': 'medium',
+            'category': 'exposure',
+            'port': port,
+            'evidence': f'TCP {port} was open from the scanner location.' + fingerprint,
+            'recommendation': remedy,
+            'validation': 'Exposure observation; exploitability and CVE applicability have not been established.',
+        })
+    return findings
 
 @app.get('/health')
 def health(): return {'status':'ok' if os.getenv('SCAN_API_KEY') else 'setup_required','api_ready':bool(os.getenv('SCAN_API_KEY')),'network_scope_configured':bool(os.getenv('ALLOWED_TARGETS','').strip()),'timestamp':now()}
@@ -126,7 +194,7 @@ async def scan(req:ScanRequest,authorization:str|None=Header(default=None)):
     scope=resolve_network_target(req.target, require_ip_scope=True)
     target=scope['scan_ip']
     with LOCK:
-        report={'id':str(uuid.uuid4()),'target':scope['hostname'],'scan_ip':target,'resolved_ips':scope['resolved_ips'],'hostname':scope['hostname'],'created_at':now(),'status':'completed','services':[],'findings':[],'events':[]}
+        report={'id':str(uuid.uuid4()),'module':'network','module_label':'Network Security','scope':'14 fixed TCP ports on one vetted IPv4; Nmap service detection','target':scope['hostname'],'scan_ip':target,'resolved_ips':scope['resolved_ips'],'hostname':scope['hostname'],'engine':'nmap-sV','created_at':now(),'status':'completed','services':[],'findings':[],'events':[]}
         def event(label,details=''):
             prev=report['events'][-1]['entry_sha256'] if report['events'] else '0'*64
             entry={'timestamp':now(),'event':label,'details':details,'previous_sha256':prev}
@@ -137,17 +205,11 @@ async def scan(req:ScanRequest,authorization:str|None=Header(default=None)):
             # Fixed, bounded non-script TCP connect scan. No user-supplied flags.
             proc=subprocess.run(['nmap','-sT','-sV','--version-light','-Pn','-T2','--max-retries','1','-p',PORTS,'-oX','-',target],capture_output=True,text=True,timeout=100,check=False)
             if proc.returncode != 0: raise RuntimeError(proc.stderr.strip()[:300] or 'Nmap exited with an error')
-            root=ET.fromstring(proc.stdout)
-            for port in root.findall('.//port'):
-                state=port.find('state')
-                if state is None or state.get('state')!='open': continue
-                service=port.find('service')
-                report['services'].append({'port':int(port.get('portid')),'protocol':port.get('protocol'),'service':service.get('name','unknown') if service is not None else 'unknown','product':service.get('product','') if service is not None else '', 'version':service.get('version','') if service is not None else ''})
+            report['services'] = parse_nmap_services(proc.stdout)
             event('nmap.completed',f"{len(report['services'])} open ports discovered")
+            report['findings'].extend(service_exposure_findings(report['services']))
             for svc in report['services']:
                 p=svc['port']
-                if p in (21,23,445,6379,3306,5432):
-                    report['findings'].append({'title':f"Review exposed {svc['service']} service on port {p}",'severity':'medium','evidence':f"TCP port {p} is open",'recommendation':'Confirm that this service is needed and restrict access using firewall and network policies.','validation':'Observed open TCP port; exploitability not established'})
                 if p not in (80,443,8080,8443): continue
                 scheme='https' if p in (443,8443) else 'http'
                 try:

@@ -3,6 +3,7 @@ on:
   push:
     branches:
       - feature/network-domain-resolution
+      - feature/network-service-insights
   pull_request:
     paths:
       - 'api/scans.py'
