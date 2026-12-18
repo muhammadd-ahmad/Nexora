@@ -142,7 +142,8 @@ def run_engine(module, filename, content):
         env = os.environ.copy()
         env.update({"SEMGREP_SEND_METRICS": "off", "SEMGREP_ENABLE_VERSION_CHECK": "0",
                     "CHECKOV_SKIP_DOWNLOAD": "true", "BC_API_KEY": "",
-                    "PYTHONUNBUFFERED": "1"})
+                    "PYTHONUNBUFFERED": "1", "HOME": str(workdir),
+                    "XDG_CACHE_HOME": str(workdir / ".cache")})
         if module == "code":
             config = Path(__file__).resolve().parent / "semgrep_rules.yml"
             command = ["semgrep", "scan", "--json", "--metrics=off",
