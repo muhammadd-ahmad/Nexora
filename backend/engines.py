@@ -168,3 +168,52 @@ def run_engine(module, filename, content):
         findings = parser(outcome["data"], filename)
         return {"name": name, "status": "completed", "findings": findings,
                 "reason": f"Real {name} CLI ran on a temporary text file. Findings require human validation."}
+
+
+def parse_trivy_image(data, image_ref):
+    """Summarize Trivy package CVEs without inventing severity or exploitability."""
+    findings = []
+    for result in (data.get("Results") or [])[:20]:
+        for vuln in (result.get("Vulnerabilities") or [])[:100]:
+            cve = str(vuln.get("VulnerabilityID") or "UNKNOWN")[:60]
+            pkg = str(vuln.get("PkgName") or "unknown")[:120]
+            installed = str(vuln.get("InstalledVersion") or "unknown")[:80]
+            fixed = str(vuln.get("FixedVersion") or "")[:80]
+            findings.append(minimal_finding(
+                "trivy-image", f"{cve} affects {pkg}", vuln.get("Severity", "unknown"),
+                f"Trivy matched {pkg} {installed} in approved image {image_ref} to {cve}.",
+                "Upgrade the affected package or base image" +
+                    (f" to a compatible version including {fixed}." if fixed else
+                     "; no fixed version was listed."),
+                cve, None, image_ref, vuln.get("PrimaryURL")))
+            if len(findings) >= 100:
+                return findings
+    return findings
+
+
+def run_image_engine(image_ref):
+    """Only scan image references explicitly allowlisted by the operator."""
+    image_ref = str(image_ref or "").strip()
+    allowed = {part.strip() for part in os.getenv("ALLOWED_IMAGE_REFERENCES", "").split(",") if part.strip()}
+    if (not re.fullmatch(r"[A-Za-z0-9._/-]{2,150}(?::[A-Za-z0-9_.-]{1,100}|@sha256:[0-9a-f]{64})", image_ref)
+            or image_ref.startswith(("/", "."))):
+        return {"name": "trivy-image", "status": "unsupported", "findings": [],
+                "reason": "Image reference format is unsupported."}
+    if image_ref not in allowed:
+        return {"name": "trivy-image", "status": "unauthorized", "findings": [],
+                "reason": "Image reference is not on the operator's exact allowlist."}
+    if os.getenv("ENABLE_REAL_ENGINES", "0") != "1":
+        return {"name": "trivy-image", "status": "disabled", "findings": [],
+                "reason": "Trivy image scanning is disabled in this backend."}
+    with tempfile.TemporaryDirectory(prefix="nexora-image-") as tmp:
+        env = os.environ.copy()
+        env.update({"HOME": str(tmp), "XDG_CACHE_HOME": str(tmp)})
+        result = run_cli(["trivy", "image", "--image-src", "remote",
+                          "--scanners", "vuln", "--format", "json", "--quiet",
+                          image_ref], Path(tmp), env=env, timeout=90)
+        if result["status"] != "completed":
+            return {"name": "trivy-image", "status": result["status"], "findings": [],
+                    "reason": result["reason"]}
+        return {"name": "trivy-image", "status": "completed",
+                "findings": parse_trivy_image(result["data"], image_ref),
+                "reason": "Actual image package vulnerability lookup; remediation requires manual verification."}
