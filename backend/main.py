@@ -1,4 +1,4 @@
-import os, json, hashlib, subprocess, uuid, ipaddress, datetime, pathlib, threading
+import os, json, hashlib, subprocess, uuid, ipaddress, datetime, pathlib, threading, socket, re
 from urllib.parse import urlsplit
 from xml.etree import ElementTree as ET
 from fastapi import FastAPI, HTTPException, Header
@@ -14,7 +14,8 @@ PORTS = '21,22,25,53,80,110,143,443,445,3306,5432,6379,8080,8443'
 
 class ScanRequest(BaseModel):
     target: str
-    consent: bool
+    consent: bool = False
+    action: str | None = None
 
 
 def now(): return datetime.datetime.now(datetime.timezone.utc).isoformat()
@@ -36,6 +37,64 @@ def allowed_target(value):
     if value not in allow: raise HTTPException(403,'This target is not on the server-side authorized allowlist')
     return value
 
+def resolve_network_target(value, require_ip_scope=False):
+    """Normalize an approved domain/URL and pin scans to explicitly approved IPv4."""
+    raw = str(value or '').strip()
+    if not raw or len(raw) > 2048:
+        raise HTTPException(400, 'Enter a valid approved URL, hostname or IPv4.')
+    if '://' in raw:
+        try:
+            parsed = urlsplit(raw)
+            if parsed.scheme.lower() not in ('http', 'https') or not parsed.hostname:
+                raise HTTPException(400, 'Only HTTP(S) URLs are supported.')
+            if parsed.username is not None or parsed.password is not None:
+                raise HTTPException(400, 'URLs containing credentials are not allowed.')
+            _ = parsed.port
+            host = parsed.hostname
+        except ValueError as exc:
+            raise HTTPException(400, 'Invalid URL or port.') from exc
+    else:
+        if re.search(r'[/@?#:\\\s]', raw):
+            raise HTTPException(400, 'Enter a hostname, IPv4 or HTTP(S) URL.')
+        host = raw
+    try:
+        ip = ipaddress.ip_address(host)
+    except ValueError:
+        ip = None
+    if ip is not None:
+        if ip.version != 4 or not ip.is_global:
+            raise HTTPException(403, 'Only authorized public IPv4 is supported.')
+        allowed_target(str(ip))
+        return {'hostname': str(ip), 'resolved_ips': [str(ip)], 'scan_ip': str(ip),
+                'authorized': True, 'reason': 'Public IPv4 explicitly allowlisted.'}
+    try:
+        host = host.rstrip('.').encode('idna').decode('ascii').lower()
+    except UnicodeError as exc:
+        raise HTTPException(400, 'Invalid hostname.') from exc
+    label = r'[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?'
+    if len(host) > 253 or not re.fullmatch(label + r'(?:\.' + label + r')+', host) or re.fullmatch(r'[0-9.]+', host):
+        raise HTTPException(400, 'Invalid public hostname.')
+    allow = {a.strip().lower().rstrip('.') for a in os.getenv('ALLOWED_TARGETS', '').split(',') if a.strip()}
+    if not allow:
+        raise HTTPException(503, 'Server scan scope is not configured.')
+    if host not in allow:
+        raise HTTPException(403, 'Hostname is not allowlisted.')
+    try:
+        answers = socket.getaddrinfo(host, None, socket.AF_INET, socket.SOCK_STREAM)
+    except OSError as exc:
+        raise HTTPException(400, 'Approved hostname could not be resolved.') from exc
+    addresses = sorted({row[4][0] for row in answers}, key=lambda ip: int(ipaddress.IPv4Address(ip)))
+    if not addresses or len(addresses) > 32:
+        raise HTTPException(400, 'Invalid number of DNS IPv4 answers.')
+    if any(not ipaddress.ip_address(ip).is_global for ip in addresses):
+        raise HTTPException(403, 'Hostname resolved to a non-public IPv4.')
+    authorized = all(ip in allow for ip in addresses)
+    if require_ip_scope and not authorized:
+        raise HTTPException(403, 'Every resolved IPv4 must be separately authorized and allowlisted; do not scan third-party/CDN infrastructure.')
+    return {'hostname': host, 'resolved_ips': addresses,
+            'scan_ip': addresses[0] if authorized else None, 'authorized': authorized,
+            'reason': 'Domain and all IPv4s approved.' if authorized else 'DNS resolved; scanning blocked until every IPv4 is explicitly approved.'}
+
 def save_report(report):
     body={k:v for k,v in report.items() if k!='sha256'}
     report['sha256']=digest(body)
@@ -54,21 +113,26 @@ def read_report(identifier):
     return {**report,'integrity_verified':verified}
 
 @app.get('/health')
-def health(): return {'status':'ok','timestamp':now()}
+def health(): return {'status':'ok' if os.getenv('SCAN_API_KEY') else 'setup_required','api_ready':bool(os.getenv('SCAN_API_KEY')),'network_scope_configured':bool(os.getenv('ALLOWED_TARGETS','').strip()),'timestamp':now()}
 
 @app.post('/scans')
 async def scan(req:ScanRequest,authorization:str|None=Header(default=None)):
     api_auth(authorization)
+    if req.action == 'resolve':
+        return resolve_network_target(req.target)
+    if req.action is not None:
+        raise HTTPException(400,'Unsupported action')
     if not req.consent: raise HTTPException(400,'You must confirm authorization before scanning')
-    target=allowed_target(req.target)
+    scope=resolve_network_target(req.target, require_ip_scope=True)
+    target=scope['scan_ip']
     with LOCK:
-        report={'id':str(uuid.uuid4()),'target':target,'created_at':now(),'status':'completed','services':[],'findings':[],'events':[]}
+        report={'id':str(uuid.uuid4()),'target':scope['hostname'],'scan_ip':target,'resolved_ips':scope['resolved_ips'],'hostname':scope['hostname'],'created_at':now(),'status':'completed','services':[],'findings':[],'events':[]}
         def event(label,details=''):
             prev=report['events'][-1]['entry_sha256'] if report['events'] else '0'*64
             entry={'timestamp':now(),'event':label,'details':details,'previous_sha256':prev}
             entry['entry_sha256']=digest(entry)
             report['events'].append(entry)
-        event('scan.started','Authorized IP confirmed against server allowlist')
+        event('scan.started','Approved domain and all IPv4 addresses confirmed against server allowlist')
         try:
             # Fixed, bounded non-script TCP connect scan. No user-supplied flags.
             proc=subprocess.run(['nmap','-sT','-sV','--version-light','-Pn','-T2','--max-retries','1','-p',PORTS,'-oX','-',target],capture_output=True,text=True,timeout=100,check=False)
