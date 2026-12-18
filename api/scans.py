@@ -170,37 +170,173 @@ def port_scan(target):
                         "Exposure observation; product, version and CVE applicability not established.")
     return services, findings
 
+def inspect_web_headers(port, status, header_pairs):
+    """Assess observed HEAD response headers; never store cookie values."""
+    findings = []
+    headers = {}
+    cookies = []
+    for key, value in header_pairs:
+        name = str(key).lower()
+        if name == "set-cookie":
+            cookies.append(str(value))
+        else:
+            headers[name] = str(value)
+
+    is_success = 200 <= status < 300
+    is_html = ("text/html" in headers.get("content-type", "").lower()
+               or "application/xhtml+xml" in headers.get("content-type", "").lower())
+    if is_success:
+        if headers.get("x-content-type-options", "").strip().lower() != "nosniff":
+            add_finding(findings, "Missing or ineffective X-Content-Type-Options", "low",
+                        f"HTTP {status} on port {port}; nosniff was not present.",
+                        "Set X-Content-Type-Options: nosniff.",
+                        "Based only on the root HEAD response; content handling not tested.")
+        if is_html:
+            if not headers.get("content-security-policy", "").strip():
+                add_finding(findings, "Missing Content-Security-Policy", "low",
+                            f"HTML HEAD response HTTP {status} on port {port} did not set CSP.",
+                            "Review and deploy a restrictive CSP that fits the application.",
+                            "Header presence only; does not demonstrate an exploitable injection.")
+            csp = headers.get("content-security-policy", "").lower()
+            has_frame_policy = bool(re.search(r"(?:^|;)\s*frame-ancestors\b", csp)
+                                    or headers.get("x-frame-options", "").strip().lower() in ("deny", "sameorigin"))
+            if not has_frame_policy:
+                add_finding(findings, "No effective framing policy observed", "low",
+                            f"HTML HEAD response HTTP {status} on port {port} lacks CSP frame-ancestors or supported X-Frame-Options.",
+                            "Define CSP frame-ancestors or X-Frame-Options based on framing requirements.",
+                            "Header observation only; clickjacking exploitability not established.")
+            if not headers.get("referrer-policy", "").strip():
+                add_finding(findings, "Referrer-Policy header not set", "info",
+                            f"HTML HEAD response HTTP {status} on port {port} lacks an explicit Referrer-Policy.",
+                            "Consider a policy such as strict-origin-when-cross-origin or no-referrer.",
+                            "Browsers may apply their own default policy.")
+        if port == 443:
+            hsts = headers.get("strict-transport-security", "")
+            match = re.search(r"(?:^|;)\s*max-age\s*=\s*(\d+)", hsts, re.I)
+            if not match or int(match.group(1)) == 0:
+                add_finding(findings, "HSTS not enabled on HTTPS response", "low",
+                            f"HTTPS HEAD response HTTP {status} does not set an active Strict-Transport-Security max-age.",
+                            "Evaluate HSTS and enable a suitable max-age after confirming HTTPS works consistently.",
+                            "Only the observed response was inspected; preload is not recommended automatically.")
+
+    # HEAD endpoints may not set cookies. Only evaluate flags on observed cookies.
+    checked_cookies = 0
+    for raw_cookie in cookies[:25]:
+        if "=" not in raw_cookie.split(";", 1)[0]:
+            continue
+        name = raw_cookie.split(";", 1)[0].split("=", 1)[0].strip()[:80]
+        if not name:
+            continue
+        checked_cookies += 1
+        segments = raw_cookie.split(";")[1:]
+        attributes = {}
+        for segment in segments:
+            part = segment.strip()
+            if not part:
+                continue
+            key, _, value = part.partition("=")
+            attributes[key.strip().lower()] = value.strip().lower()
+        is_session = bool(re.search(r"(?:session|sess|sid|auth|token|jwt|login)", name, re.I))
+        # The server-side report records cookie names and flags, not cookie values.
+        if port == 443 and "secure" not in attributes:
+            add_finding(findings, f"Cookie {name}: Secure attribute missing",
+                        "medium" if is_session else "low",
+                        "Observed HTTPS Set-Cookie lacks the Secure attribute; cookie value omitted.",
+                        "Set Secure for HTTPS cookies; verify usage and browser compatibility.",
+                        "Cookie attributes from HEAD response only; cookie purpose was inferred from its name.")
+        if is_session and "httponly" not in attributes:
+            add_finding(findings, f"Cookie {name}: HttpOnly attribute missing", "low",
+                        "Session-like cookie observed without HttpOnly; cookie value omitted.",
+                        "Set HttpOnly if client-side JavaScript does not require access.",
+                        "Heuristic session cookie classification; validate application intent.")
+        if is_session and "samesite" not in attributes:
+            add_finding(findings, f"Cookie {name}: SameSite attribute missing", "low",
+                        "Session-like cookie observed without an explicit SameSite attribute; cookie value omitted.",
+                        "Choose SameSite=Lax or Strict when appropriate; review cross-site authentication flows.",
+                        "Cookie observation does not establish CSRF exploitability.")
+        if attributes.get("samesite") == "none" and "secure" not in attributes and port != 443:
+            add_finding(findings, f"Cookie {name}: SameSite=None without Secure", "medium",
+                        "Cookie includes SameSite=None without Secure; cookie value omitted.",
+                        "Add Secure when cross-site cookies are required; review application functionality.",
+                        "Browser behavior depends on client and context.")
+    return findings, checked_cookies
+
+
+def inspect_tls_socket(sock):
+    """Inspect only the already-verified current TLS connection; no downgrade probes."""
+    from datetime import timedelta
+    tls = {"protocol": sock.version() or "unknown", "cipher": None,
+           "certificate_expires_at": None, "certificate_days_remaining": None}
+    cipher = sock.cipher()
+    if cipher:
+        tls["cipher"] = str(cipher[0])[:100]
+    try:
+        cert = sock.getpeercert() or {}
+        not_after = cert.get("notAfter")
+        if not_after:
+            expiry = datetime.fromtimestamp(ssl.cert_time_to_seconds(not_after), timezone.utc)
+            tls["certificate_expires_at"] = expiry.isoformat()
+            tls["certificate_days_remaining"] = (expiry - datetime.now(timezone.utc)).days
+    except (ValueError, TypeError, OverflowError):
+        pass
+    findings = []
+    if tls["protocol"] in ("TLSv1", "TLSv1.1", "SSLv3", "SSLv2"):
+        add_finding(findings, "Legacy negotiated TLS protocol", "medium",
+                    f"Current connection negotiated {tls['protocol']}.",
+                    "Require TLS 1.2 or newer after compatibility testing.",
+                    "Only the negotiated protocol was inspected; supported older versions were not probed.")
+    days = tls["certificate_days_remaining"]
+    if days is not None and days < 30:
+        add_finding(findings, "TLS certificate approaching expiration", "low",
+                    f"Verified TLS certificate expires in {days} day(s).",
+                    "Renew the certificate and verify automatic renewal.",
+                    "Certificate validity verified by the system trust store for the scoped hostname.")
+    return tls, findings
+
+
 def web_headers(target, addresses):
-    services, findings = [], []
+    """Two bounded HEAD requests, pinned to resolved IPv4; never follow redirects."""
+    services, findings, checks = [], [], []
     for port in (80, 443):
         connection = None
+        check = {"port": port, "scheme": "https" if port == 443 else "http",
+                 "method": "HEAD", "path": "/", "status": "incomplete",
+                 "http_status": None, "cookies_observed": 0, "tls": None,
+                 "redirect_followed": False}
         try:
-            address = addresses[0]
+            address = addresses[0]  # Resolved/validated before opening a socket.
+            connection = (PinnedHTTPSConnection(target, address, port)
+                          if port == 443 else PinnedHTTPConnection(target, address, port))
+            connection.connect()
             if port == 443:
-                connection = PinnedHTTPSConnection(target, address, port)
-            else:
-                connection = PinnedHTTPConnection(target, address, port)
-            connection.request("HEAD", "/", headers={"User-Agent":"Nexora-VulnScan/1.0"})
+                check["tls"], tls_findings = inspect_tls_socket(connection.sock)
+                findings.extend(tls_findings)
+            connection.request("HEAD", "/", headers={"User-Agent": "Nexora-VulnScan/1.1"})
             response = connection.getresponse()
-            services.append({"port":port,"protocol":"tcp","service":"https" if port == 443 else "http","product":"","version":""})
-            headers = {key.lower(): value for key, value in response.getheaders()}
-            checks = {
-                "x-content-type-options":"Set X-Content-Type-Options: nosniff.",
-                "content-security-policy":"Define a restrictive Content-Security-Policy appropriate for the application.",
-            }
-            if port == 443:
-                checks["strict-transport-security"] = "Enable HSTS after confirming HTTPS coverage."
-            for name, fix in checks.items():
-                if name not in headers:
-                    add_finding(findings, "Missing " + name + " header", "low",
-                                "HTTP " + str(response.status) + "; " + name + " was absent on port " + str(port) + ".",
-                                fix, "Read response headers only; no exploitation or crawling.")
-        except (OSError, ssl.SSLError, http.client.HTTPException, TimeoutError):
-            pass
+            check["http_status"] = response.status
+            check["status"] = "completed" if response.status not in (405, 501) else "head_unsupported"
+            services.append({"port": port, "protocol": "tcp", "service": check["scheme"],
+                             "product": "", "version": "", "detection_method": "http_response",
+                             "confidence": None})
+            pairs = response.getheaders()
+            if check["status"] == "completed":
+                new_findings, count = inspect_web_headers(port, response.status, pairs)
+                check["cookies_observed"] = count
+                findings.extend(new_findings)
+        except ssl.SSLCertVerificationError:
+            check["status"] = "tls_verification_failed"
+            add_finding(findings, "HTTPS certificate verification failed", "medium",
+                        "TLS verification failed using the current system trust store.",
+                        "Verify the certificate chain, hostname and expiry using an independent client.",
+                        "The HTTPS header assessment was incomplete; this is not proof of an exploit.")
+        except (OSError, ssl.SSLError, http.client.HTTPException, TimeoutError, ValueError):
+            check["status"] = "incomplete"
         finally:
             if connection:
                 connection.close()
-    return services, findings
+            checks.append(check)
+    return services, findings, checks
+
 
 def line_number(text, pattern, flags=0):
     match = re.search(pattern, text, flags)
@@ -325,10 +461,13 @@ def analyze(data):
             detail = "Fixed TCP port list using socket connections; service names are inferred from port numbers, not fingerprinted."
         else:
             target, addresses = scoped_web_target(data.get("target", ""))
-            services, findings = web_headers(target, addresses)
-            detail = "HTTP HEAD security-header checks on the approved hostname at ports 80 and 443; no crawling or exploitation."
-            if not services:
-                events.append({"timestamp":now(),"event":"web_check.incomplete","details":"No reachable HTTP service or TLS verification failed."})
+            services, findings, web_checks = web_headers(target, addresses)
+            network_info = {"engine": "pinned-http-head", "resolved_ips": addresses,
+                            "scan_ip": addresses[0], "web_checks": web_checks}
+            detail = "Two bounded HEAD / requests on ports 80 and 443; TLS, headers and cookies observed; no redirects, crawling or exploitation."
+            for check in web_checks:
+                events.append({"timestamp": now(), "event": "web_check." + check["status"],
+                               "details": f"{check['scheme']}:{check['port']} HEAD status={check['http_status']}"})
         label = network_info["hostname"] if module == "network" else target
     else:
         text = data.get("content", "")
