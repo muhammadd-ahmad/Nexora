@@ -1,10 +1,10 @@
-import os, json, hashlib, subprocess, uuid, ipaddress, datetime, pathlib, threading, socket, re
+import os, json, hashlib, hmac, subprocess, uuid, ipaddress, datetime, pathlib, threading, socket, re, shutil
 from urllib.parse import urlsplit
 from xml.etree import ElementTree as ET
 from fastapi import FastAPI, HTTPException, Header
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
-import httpx
+from backend import heuristics, engines
 
 app = FastAPI(title='Nexora VulnScan API', version='0.1.0')
 app.add_middleware(CORSMiddleware, allow_origins=[x.strip() for x in os.getenv('FRONTEND_ORIGINS','http://localhost:3000').split(',') if x.strip()], allow_methods=['GET','POST'], allow_headers=['Authorization','Content-Type'])
@@ -13,7 +13,10 @@ LOCK = threading.Lock()
 PORTS = '21,22,25,53,80,110,143,443,445,3306,5432,6379,8080,8443'
 
 class ScanRequest(BaseModel):
-    target: str
+    target: str = ""
+    module: str = "network"
+    filename: str = "input.txt"
+    content: str = ""
     consent: bool = False
     action: str | None = None
 
@@ -23,8 +26,10 @@ def canonical(v): return json.dumps(v,sort_keys=True,separators=(',',':'),ensure
 def digest(v): return hashlib.sha256(canonical(v)).hexdigest()
 def api_auth(authorization):
     key = os.getenv('SCAN_API_KEY','')
-    if not key or authorization != 'Bearer '+key:
-        raise HTTPException(401,'Invalid API key')
+    if not key:
+        raise HTTPException(503, 'Scan API key is not configured')
+    if not authorization or not hmac.compare_digest(authorization, 'Bearer '+key):
+        raise HTTPException(401, 'Invalid API key')
 
 def allowed_target(value):
     try:
@@ -181,53 +186,135 @@ def service_exposure_findings(services):
     return findings
 
 @app.get('/health')
-def health(): return {'status':'ok' if os.getenv('SCAN_API_KEY') else 'setup_required','api_ready':bool(os.getenv('SCAN_API_KEY')),'network_scope_configured':bool(os.getenv('ALLOWED_TARGETS','').strip()),'timestamp':now()}
+def health():
+    engine_on = os.getenv('ENABLE_REAL_ENGINES', '0') == '1'
+    return {
+        'status': 'ok' if os.getenv('SCAN_API_KEY') else 'setup_required',
+        'api_ready': bool(os.getenv('SCAN_API_KEY')),
+        'network_scope_configured': bool(os.getenv('ALLOWED_TARGETS', '').strip()),
+        'engines': {
+            'nmap': bool(shutil.which('nmap')),
+            'semgrep': engine_on and bool(shutil.which('semgrep')),
+            'trivy': engine_on and bool(shutil.which('trivy')),
+            'checkov': engine_on and bool(shutil.which('checkov')),
+            'web_headers_tls': True,
+            'zap': 'manual-only',
+        },
+        'timestamp': now(),
+    }
+
+
+def run_nmap_scan(target):
+    """Execute only bounded Nmap TCP version detection on a pinned IP."""
+    argv = ['nmap', '-sT', '-sV', '--version-light', '-Pn', '-T2',
+            '--max-retries', '1', '-p', PORTS, '-oX', '-', target]
+    try:
+        proc = subprocess.run(argv, shell=False, capture_output=True,
+                              text=True, timeout=85, check=False)
+    except FileNotFoundError:
+        raise RuntimeError('Nmap executable is not installed.')
+    except subprocess.TimeoutExpired:
+        raise RuntimeError('Nmap scan timed out.')
+    if proc.returncode != 0:
+        raise RuntimeError('Nmap failed; verify the scanner runtime and approved target scope.')
+    if len(proc.stdout) > 2_000_000:
+        raise RuntimeError('Nmap output exceeded the scan limit.')
+    try:
+        return parse_nmap_services(proc.stdout)
+    except ET.ParseError as exc:
+        raise RuntimeError('Nmap returned malformed XML.') from exc
+
+
+def event(report, label, details):
+    previous = report['events'][-1]['entry_sha256'] if report['events'] else '0' * 64
+    record = {'timestamp': now(), 'event': label, 'details': str(details)[:180],
+              'previous_sha256': previous}
+    record['entry_sha256'] = digest(record)
+    report['events'].append(record)
+
 
 @app.post('/scans')
-async def scan(req:ScanRequest,authorization:str|None=Header(default=None)):
+def scan(req: ScanRequest, authorization: str | None = Header(default=None)):
+    """Unified API contract for all five scanner modules."""
     api_auth(authorization)
     if req.action == 'resolve':
         return resolve_network_target(req.target)
     if req.action is not None:
-        raise HTTPException(400,'Unsupported action')
-    if not req.consent: raise HTTPException(400,'You must confirm authorization before scanning')
-    scope=resolve_network_target(req.target, require_ip_scope=True)
-    target=scope['scan_ip']
+        raise HTTPException(400, 'Unsupported action.')
+    if not req.consent:
+        raise HTTPException(400, 'Confirm you own or are authorized to assess this target/content.')
+    if req.module not in ('network', 'web', 'code', 'container', 'cloud'):
+        raise HTTPException(400, 'Unsupported scanner module.')
+    if req.module in ('network', 'web'):
+        # Resolve and authorize *before* opening any external connection.
+        scope = resolve_network_target(req.target, require_ip_scope=True)
+    else:
+        if not isinstance(req.content, str) or not req.content.strip() or len(req.content) > 25_000:
+            raise HTTPException(400, 'Provide 1–25,000 characters of source/configuration text.')
+        raw_name = os.path.basename(str(req.filename).replace('\\', '/'))[:120]
+        if (not raw_name or raw_name.startswith('.') or
+                not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_.-]{0,119}', raw_name)):
+            raise HTTPException(400, 'Invalid file name.')
+    # Serialize engine processes in this small demonstration service.
+    # Production workloads should move to a rate-limited background job queue.
     with LOCK:
-        report={'id':str(uuid.uuid4()),'module':'network','module_label':'Network Security','scope':'14 fixed TCP ports on one vetted IPv4; Nmap service detection','target':scope['hostname'],'scan_ip':target,'resolved_ips':scope['resolved_ips'],'hostname':scope['hostname'],'engine':'nmap-sV','created_at':now(),'status':'completed','services':[],'findings':[],'events':[]}
-        def event(label,details=''):
-            prev=report['events'][-1]['entry_sha256'] if report['events'] else '0'*64
-            entry={'timestamp':now(),'event':label,'details':details,'previous_sha256':prev}
-            entry['entry_sha256']=digest(entry)
-            report['events'].append(entry)
-        event('scan.started','Approved domain and all IPv4 addresses confirmed against server allowlist')
+        report = {
+            'id': str(uuid.uuid4()),
+            'module': req.module,
+            'module_label': heuristics.MODULES[req.module],
+            'target': scope['hostname'] if req.module in ('network', 'web') else
+                      f"{heuristics.MODULES[req.module]}: {raw_name}",
+            'scope': '', 'created_at': now(), 'status': 'completed',
+            'services': [], 'findings': [], 'events': [],
+        }
+        event(report, 'scan.started', f'Bounded {req.module} assessment authorized.')
         try:
-            # Fixed, bounded non-script TCP connect scan. No user-supplied flags.
-            proc=subprocess.run(['nmap','-sT','-sV','--version-light','-Pn','-T2','--max-retries','1','-p',PORTS,'-oX','-',target],capture_output=True,text=True,timeout=100,check=False)
-            if proc.returncode != 0: raise RuntimeError(proc.stderr.strip()[:300] or 'Nmap exited with an error')
-            report['services'] = parse_nmap_services(proc.stdout)
-            event('nmap.completed',f"{len(report['services'])} open ports discovered")
-            report['findings'].extend(service_exposure_findings(report['services']))
-            for svc in report['services']:
-                p=svc['port']
-                if p not in (80,443,8080,8443): continue
-                scheme='https' if p in (443,8443) else 'http'
-                try:
-                    async with httpx.AsyncClient(timeout=6,follow_redirects=False,verify=True,trust_env=False) as client:
-                        res=await client.get(f'{scheme}://{target}:{p}/')
-                    headers={k.lower():v for k,v in res.headers.items()}
-                    checks={'x-content-type-options':'Set X-Content-Type-Options: nosniff','content-security-policy':'Define a restrictive Content-Security-Policy'}
-                    if scheme=='https': checks['strict-transport-security']='Enable HTTP Strict Transport Security (HSTS) if appropriate'
-                    for name,fix in checks.items():
-                        if name not in headers:
-                            report['findings'].append({'title':f'Missing {name} header (port {p})','severity':'low','evidence':f'HTTP {res.status_code}; {name} absent','recommendation':fix,'validation':'Confirmed by inspecting the HTTP response headers; not an exploitation test'})
-                    event('http.checked',f'{scheme} port {p}: HTTP {res.status_code}')
-                except Exception as exc:
-                    event('http.check_incomplete',f'port {p}: {type(exc).__name__}')
-            event('scan.completed',f"{len(report['findings'])} potential findings")
-        except (subprocess.TimeoutExpired, FileNotFoundError, RuntimeError, ET.ParseError) as exc:
-            report['status']='failed'; event('scan.failed',str(exc)[:250])
+            if req.module == 'network':
+                report.update({
+                    'hostname': scope['hostname'],
+                    'resolved_ips': scope['resolved_ips'],
+                    'scan_ip': scope['scan_ip'],
+                    'engine': 'nmap-sV',
+                    'scope': 'Fixed 14 TCP ports with bounded Nmap service/version detection.',
+                })
+                report['services'] = run_nmap_scan(scope['scan_ip'])
+                report['findings'] = service_exposure_findings(report['services'])
+                event(report, 'nmap.completed', f"{len(report['services'])} open services.")
+            elif req.module == 'web':
+                services, findings, checks = heuristics.web_headers(
+                    scope['hostname'], scope['resolved_ips'])
+                report.update({
+                    'hostname': scope['hostname'], 'scan_ip': scope['scan_ip'],
+                    'resolved_ips': scope['resolved_ips'],
+                    'engine': 'pinned-http-head', 'services': services,
+                    'findings': findings, 'web_checks': checks,
+                    'scope': 'HEAD / on ports 80/443 with verified TLS; no redirects or crawling.',
+                })
+                event(report, 'web.completed', f"{len(checks)} HTTP/TLS checks.")
+            else:
+                module, label, services, findings, detail, events, metadata = heuristics.analyze({
+                    'module': req.module, 'filename': raw_name, 'content': req.content
+                })
+                report.update({'target': label, 'scope': detail, 'services': services,
+                               'findings': findings, 'engine': 'nexora-heuristics'})
+                extra = engines.run_engine(req.module, raw_name, req.content)
+                report['engine_details'] = {
+                    'name': extra['name'], 'status': extra['status'],
+                    'reason': extra['reason'],
+                    'heuristics': 'completed',
+                }
+                report['findings'].extend(extra['findings'][:100])
+                if extra['status'] == 'completed':
+                    report['engine'] = extra['name'] + '+heuristics'
+                event(report, 'engine.' + extra['status'], extra['name'])
+            event(report, 'scan.completed', f"{len(report['findings'])} potential findings.")
+        except Exception as exc:
+            # Don't return untrusted source snippets, OSV errors or internal paths.
+            report['status'] = 'failed'
+            report['findings'] = []
+            event(report, 'scan.failed', type(exc).__name__)
         return save_report(report)
+
 
 @app.get('/scans')
 def scans(authorization:str|None=Header(default=None)):
@@ -236,7 +323,7 @@ def scans(authorization:str|None=Header(default=None)):
     for p in sorted(DATA.glob('*.json'),key=lambda p:p.stat().st_mtime,reverse=True)[:50]:
         try:
             r=read_report(p.stem)
-            results.append({'id':r['id'],'target':r['target'],'created_at':r['created_at'],'status':r['status'],'findings':len(r['findings']),'integrity_verified':r['integrity_verified']})
+            results.append({'id':r['id'],'target':r['target'],'created_at':r['created_at'],'status':r['status'],'findings':len(r['findings']),'integrity_verified':r['integrity_verified'],'module':r.get('module','network')})
         except Exception: pass
     return results
 
