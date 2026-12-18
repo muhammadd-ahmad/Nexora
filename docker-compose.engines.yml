@@ -12,6 +12,7 @@ services:
       ENABLE_REAL_ENGINES: "1"
       SCAN_API_KEY: "${SCAN_API_KEY:?Set SCAN_API_KEY in your local .env}"
       ALLOWED_TARGETS: "${ALLOWED_TARGETS:-}"
+      ALLOWED_IMAGE_REFERENCES: "${ALLOWED_IMAGE_REFERENCES:-}"
       FRONTEND_ORIGINS: "${FRONTEND_ORIGINS:-http://localhost:5500}"
       DATA_DIR: "/tmp/nexora-data"
       TRIVY_CACHE_DIR: "/tmp/trivy-cache"
