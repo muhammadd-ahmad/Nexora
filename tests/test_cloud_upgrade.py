@@ -5,7 +5,7 @@ from pathlib import Path
 import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
-spec = importlib.util.spec_from_file_location("nexora_cloud_upgrade", ROOT / "api" / "scans.py")
+spec = importlib.util.spec_from_file_location("nexora_cloud_upgrade", ROOT / "backend" / "heuristics.py")
 scanner = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(scanner)
 
