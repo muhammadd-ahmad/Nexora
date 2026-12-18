@@ -1,9 +1,10 @@
-name: Network target unit tests
+name: Nexora security scanner unit tests
 on:
   push:
     branches:
       - feature/network-domain-resolution
       - feature/network-service-insights
+      - feature/web-tls-cookie-analysis
   pull_request:
     paths:
       - 'api/scans.py'
