@@ -158,7 +158,7 @@ def port_scan(target):
     for port in PORTS:
         try:
             with socket.create_connection((target, port), timeout=0.2):
-                services.append({"port":port,"protocol":"tcp","service":NAMES.get(port,"unknown"),"product":"","version":""})
+                services.append({"port":port,"protocol":"tcp","service":NAMES.get(port,"unknown"),"product":"","version":"","extra_info":"","detection_method":"port_heuristic","confidence":None})
         except OSError:
             pass
     for service in services:
@@ -167,7 +167,7 @@ def port_scan(target):
             add_finding(findings, "Review exposed " + service["service"] + " port " + str(port), "medium",
                         "TCP connection accepted on port " + str(port) + ".",
                         "Confirm the service is required and restrict access with firewall rules.",
-                        "Open port observed; no exploitation attempted.")
+                        "Exposure observation; product, version and CVE applicability not established.")
     return services, findings
 
 def web_headers(target, addresses):
@@ -321,7 +321,8 @@ def analyze(data):
             network_info = network_target_info(data.get("target", ""), require_ip_scope=True)
             target = network_info["scan_ip"]  # A literal vetted IP, never a DNS hostname.
             services, findings = port_scan(target)
-            detail = "Fixed TCP port list against one allowlisted resolved IPv4; no exploitation."
+            network_info["engine"] = "tcp-connect"
+            detail = "Fixed TCP port list using socket connections; service names are inferred from port numbers, not fingerprinted."
         else:
             target, addresses = scoped_web_target(data.get("target", ""))
             services, findings = web_headers(target, addresses)
