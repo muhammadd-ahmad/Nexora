@@ -497,30 +497,110 @@ def source_scan(filename, text):
     return findings
 
 
-def container_scan(text):
+def docker_instructions(text):
+    """Preserve first line of continued Dockerfile instructions; no shell execution."""
+    instructions = []
+    current, first = "", None
+    for lineno, row in enumerate(text.splitlines(), 1):
+        line = row.strip()
+        if not line or line.startswith("#"):
+            continue
+        if not current:
+            first = lineno
+        continued = line.endswith("\\")
+        current += line[:-1].rstrip() + " " if continued else line
+        if not continued:
+            match = re.match(r"([A-Za-z]+)\s+(.*)", current, re.S)
+            if match:
+                instructions.append((match.group(1).upper(), match.group(2).strip(), first))
+            current, first = "", None
+    if current:
+        match = re.match(r"([A-Za-z]+)\s+(.*)", current, re.S)
+        if match:
+            instructions.append((match.group(1).upper(), match.group(2).strip(), first))
+    return instructions
+
+
+def container_scan(text, filename="Dockerfile"):
     findings = []
-    lines = text.splitlines()
-    if not re.search(r"(?im)^\s*USER\s+[^#\s]+", text):
-        add_finding(findings, "Container may run as root", "medium", "No USER instruction was found.",
-                    "Create a dedicated unprivileged user and set USER in the final image stage.",
-                    "Dockerfile instruction check; runtime user was not verified.")
-    for number, line in enumerate(lines, 1):
-        m = re.match(r"\s*FROM\s+([^\s]+)", line, re.I)
-        if m and (m.group(1).endswith(":latest") or ":" not in m.group(1).split("/")[-1]):
-            add_finding(findings, "Unpinned base image", "low", "FROM reference on line " + str(number) + " is not pinned to a version or digest.",
-                        "Pin a reviewed image tag or immutable digest.", "Dockerfile text check only.")
-            break
-    checks = [
-        ("Remote script piped to shell", r"(?im)^\s*RUN\s+.*(?:curl|wget).*\|\s*(?:sh|bash)", "high", "Download and verify scripts separately; avoid piping remote content into a shell."),
-        ("Potential secret in build arguments", r"(?im)^\s*(?:ARG|ENV)\s+[^\n]*(?:PASSWORD|TOKEN|SECRET|API_KEY)", "high", "Do not bake secrets into image layers; inject them at runtime."),
-        ("Overly broad file permissions", r"(?i)chmod\s+(?:-R\s+)?777", "medium", "Grant only the minimum required file permissions."),
-        ("ADD used where COPY may suffice", r"(?im)^\s*ADD\s+", "info", "Prefer COPY unless archive extraction or remote URL behavior is specifically needed."),
-    ]
-    for title, pattern, severity, fix in checks:
-        n = line_number(text, pattern)
-        if n:
-            add_finding(findings, title, severity, "Dockerfile pattern at line " + str(n) + ".", fix, "Static Dockerfile rule; image contents were not inspected.")
+    commands = docker_instructions(text)
+    stages = []
+    current_stage = None
+    for command, args, number in commands:
+        if command == "FROM":
+            token = args.split()
+            image = token[0] if token else ""
+            if image.startswith("--platform=") and len(token) > 1:
+                image = token[1]
+            if not image:
+                continue
+            stages.append({"image": image, "line": number, "user": None})
+            current_stage = stages[-1]
+        elif command == "USER" and current_stage is not None:
+            current_stage["user"] = (args.split() or [""])[0]
+
+    # Final-stage user is what matters; a USER in a builder stage is not inherited.
+    if stages:
+        last = stages[-1]
+        user = last["user"]
+        if not user or user.lower() in ("root", "0", "0:0", "root:root"):
+            structured_finding(findings, filename, "DOCKER-001", "Final image may run as root",
+                               "medium", last["line"],
+                               "Set USER to a dedicated non-root account in the final stage.",
+                               "Static Dockerfile only; runtime user and base-image defaults not verified.")
+    else:
+        structured_finding(findings, filename, "DOCKER-000", "No FROM instruction found",
+                           "low", 1, "Check the Dockerfile syntax.",
+                           "Cannot establish which image configuration is used.")
+
+    stage_aliases = set()
+    for command, args, number in commands:
+        if command != "FROM":
+            continue
+        tokens = args.split()
+        image = tokens[1] if tokens and tokens[0].startswith("--platform=") and len(tokens) > 1 else (tokens[0] if tokens else "")
+        if not image:
+            continue
+        # 'FROM buildstage' does not refer to an external image.
+        if image.lower() not in stage_aliases and image.lower() != "scratch":
+            tail = image.rsplit("/", 1)[-1]
+            if "@sha256:" not in image and (":" not in tail or tail.endswith(":latest")):
+                structured_finding(findings, filename, "DOCKER-002", "Unpinned external base image",
+                                   "low", number,
+                                   "Pin to a reviewed version and consider an immutable image digest.",
+                                   "Image tag inspection only; actual digest and package inventory were not analyzed.")
+        match = re.search(r"\s+AS\s+([A-Za-z0-9_.-]+)\s*$", args, re.I)
+        if match:
+            stage_aliases.add(match.group(1).lower())
+
+    for command, args, number in commands:
+        if command == "RUN" and re.search(r"\b(?:curl|wget)\b[^|]*\|\s*(?:/bin/)?(?:sh|bash)\b", args, re.I):
+            structured_finding(findings, filename, "DOCKER-003", "Remote download piped to shell", "high",
+                               number, "Download, pin and verify scripts before running them.",
+                               "Static shell pattern only; no script was downloaded or executed.")
+        if command in ("ARG", "ENV") and re.search(r"(?i)\b(?:PASSWORD|TOKEN|SECRET|API_KEY|PRIVATE_KEY)\b", args):
+            structured_finding(findings, filename, "DOCKER-004", "Credential-like build variable",
+                               "medium", number,
+                               "Use a runtime secret store or build secret mounts; rotate real exposed credentials.",
+                               "Variable names only; no variable values were stored.")
+        if command == "RUN" and re.search(r"\bchmod\s+(?:-R\s+)?(?:0?777)\b", args):
+            structured_finding(findings, filename, "DOCKER-005", "World-writable permissions", "medium",
+                               number, "Use least-privilege file permissions.",
+                               "Text pattern only; effective file permissions were not evaluated.")
+        if command == "ADD":
+            is_remote = bool(re.match(r"(?:--\S+\s+)*(?:https?://|git@)", args, re.I))
+            structured_finding(findings, filename, "DOCKER-006",
+                               "Remote ADD source" if is_remote else "ADD instruction needs review",
+                               "medium" if is_remote else "info", number,
+                               "Prefer COPY for local files and verify any remote download and its digest.",
+                               "Static Dockerfile source inspection; ADD behavior depends on arguments.")
+        if command == "HEALTHCHECK" and args.upper().startswith("NONE"):
+            structured_finding(findings, filename, "DOCKER-007", "Healthcheck explicitly disabled",
+                               "info", number,
+                               "Consider a bounded HEALTHCHECK if this image runs a long-lived service.",
+                               "Not all container images require a healthcheck.")
     return findings
+
 
 def cloud_scan(text):
     findings = []
@@ -573,8 +653,8 @@ def analyze(data):
             findings = source_scan(filename, text)
             detail = "Heuristic source checks and exact-version OSV dependency lookup where a supported manifest was supplied."
         elif module == "container":
-            findings = container_scan(text)
-            detail = "Static Dockerfile configuration rules; container image layers and packages were not scanned."
+            findings = container_scan(text, filename)
+            detail = "Multi-stage-aware Dockerfile checks for final USER, base images, build secrets and risky commands. No image layer scanning."
         else:
             findings = cloud_scan(text)
             detail = "Static Terraform, YAML, or JSON policy patterns; no cloud account was accessed."
