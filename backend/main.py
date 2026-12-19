@@ -32,6 +32,66 @@ def api_auth(authorization):
     if not authorization or not hmac.compare_digest(authorization, 'Bearer '+key):
         raise HTTPException(401, 'Invalid API key')
 
+def dns_preview(value):
+    """DNS-only public IP preview; never makes HTTP requests or runs a scanner."""
+    raw = str(value or "").strip()
+    if not raw or len(raw) > 2048:
+        raise HTTPException(400, "Enter a valid public URL, hostname or IPv4.")
+    if "://" in raw:
+        try:
+            parsed = urlsplit(raw)
+            if parsed.scheme.lower() not in ("http", "https") or not parsed.hostname:
+                raise HTTPException(400, "Only HTTP(S) URLs are supported.")
+            if parsed.username is not None or parsed.password is not None:
+                raise HTTPException(400, "URLs containing credentials are not allowed.")
+            _ = parsed.port
+            host = parsed.hostname
+        except ValueError as exc:
+            raise HTTPException(400, "Invalid URL or port.") from exc
+    else:
+        if re.search(r"[/@?#:\\\s]", raw):
+            raise HTTPException(400, "Enter a public hostname, IPv4 or HTTP(S) URL.")
+        host = raw
+    try:
+        ip = ipaddress.ip_address(host)
+    except ValueError:
+        ip = None
+    if ip is not None:
+        if ip.version != 4 or not ip.is_global:
+            raise HTTPException(403, "Only public IPv4 addresses can be previewed.")
+        host = str(ip)
+        addresses = [host]
+    else:
+        try:
+            host = host.rstrip(".").encode("idna").decode("ascii").lower()
+        except UnicodeError as exc:
+            raise HTTPException(400, "Invalid hostname.") from exc
+        label = r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?"
+        if len(host) > 253 or not re.fullmatch(label + r"(?:\." + label + r")+", host):
+            raise HTTPException(400, "Invalid public hostname.")
+        try:
+            answers = socket.getaddrinfo(host, None, socket.AF_INET, socket.SOCK_STREAM)
+        except OSError as exc:
+            raise HTTPException(400, "Hostname could not be resolved.") from exc
+        addresses = sorted({row[4][0] for row in answers},
+                           key=lambda item: int(ipaddress.IPv4Address(item)))
+        if not addresses or len(addresses) > 32 or any(
+                not ipaddress.ip_address(item).is_global for item in addresses):
+            raise HTTPException(403, "DNS did not return a valid public IPv4 set.")
+    allow = {v.strip().lower().rstrip(".") for v in
+             os.getenv("ALLOWED_TARGETS", "").split(",") if v.strip()}
+    approved = host in allow and all(item in allow for item in addresses)
+    return {
+        "hostname": host,
+        "resolved_ips": addresses,
+        "scan_ip": addresses[0] if approved else None,
+        "authorized": approved,
+        "reason": ("DNS preview complete. Server-approved scope found; scans still require permission."
+                   if approved else
+                   "DNS preview only. No scanning performed. An authorized server scope is needed for HTTP/Nmap checks."),
+    }
+
+
 def allowed_target(value):
     try:
         addr=ipaddress.ip_address(value)
@@ -238,6 +298,8 @@ def event(report, label, details):
 def scan(req: ScanRequest, authorization: str | None = Header(default=None)):
     """Unified API contract for all five scanner modules."""
     api_auth(authorization)
+    if req.action == 'dns_preview':
+        return dns_preview(req.target)
     if req.action == 'resolve':
         return resolve_network_target(req.target)
     if req.action is not None:
