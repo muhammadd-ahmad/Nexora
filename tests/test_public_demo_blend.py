@@ -14,7 +14,12 @@ class PublicDemoContractTests(unittest.TestCase):
                        "SIMULATED", "not real", "demo-web.example", "sample-portal.example"):
             self.assertIn(marker.lower(),js.lower(),marker)
         self.assertIn('data-view="findings"',html)
-        self.assertIn("DEMO MODE",html)
+        self.assertNotIn("DEMO MODE",html)
+        self.assertNotIn("Demo sample",js)
+        self.assertIn("ILLUSTRATIVE ANALYTICS",js)
+        self.assertIn("Illustrative",js)
+        self.assertIn("N/A · Illustrative",js)
+        self.assertIn("No SHA-256 verification",js)
         self.assertIn(".demo-banner",css)
         self.assertIn(".demo-chart",css)
         self.assertIn(".demo-finding",css)
