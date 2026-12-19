@@ -10,6 +10,7 @@ on:
       - feature/cloud-iac-context-rules
       - feature/unified-fastapi-real-engines
       - feature/drag-to-explore-slider
+      - feature/hacker-awareness-cinematic
       - main
   pull_request:
     paths:
