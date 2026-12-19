@@ -7,7 +7,7 @@ const MODULES={
  cloud:{name:'Cloud & IaC',icon:'☁',desc:'Check Terraform, JSON and YAML configuration with contextual policy rules.',engine:'Checkov (optional) · IaC rules',state:'Available',detail:'Review ingress, IAM actions, storage exposure, encryption and Kubernetes privileges with file/line evidence. No cloud API or credentials accessed.'}
 };const LOCAL_DEMO=location.protocol==='http:'&&['localhost','127.0.0.1'].includes(location.hostname);
 const savedLocalKey=LOCAL_DEMO?(localStorage.getItem('nexora_local_api_key')||''):'';
-const state={view:'overview',module:'network',apiUrl:sessionStorage.getItem('nexora_api_url')||window.NEXORA_API_URL||'',apiKey:savedLocalKey,reports:(()=>{try{const r=JSON.parse(sessionStorage.getItem('nexora_last_report')||'null');return r?[{...r,findings:(r.findings||[]).length}]:[]}catch{return[]}})(),current:null,busy:false,health:false};
+const state={view:'overview',module:'network',apiUrl:sessionStorage.getItem('nexora_api_url')||(LOCAL_DEMO?(localStorage.getItem('nexora_local_api_url')||'http://127.0.0.1:8000'):(window.NEXORA_API_URL||'')),apiKey:savedLocalKey,reports:(()=>{try{const r=JSON.parse(sessionStorage.getItem('nexora_last_report')||'null');return r?[{...r,findings:(r.findings||[]).length}]:[]}catch{return[]}})(),current:null,busy:false,health:false};
 const page=document.getElementById('page'); const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const dateFmt=v=>{try{return new Date(v).toLocaleString()}catch{return v}};
 const serviceDetection=v=>v==='probed'?'Nmap probed':v==='table'?'Nmap port lookup':v==='port_heuristic'?'Port-based guess':'Not identified';
@@ -95,6 +95,7 @@ async function saveSettings(){
   await verifyCredentials(proposedUrl,proposedKey);
   state.apiUrl=proposedUrl;state.apiKey=proposedKey;
   sessionStorage.setItem('nexora_api_url',state.apiUrl);
+  if(LOCAL_DEMO)localStorage.setItem('nexora_local_api_url',state.apiUrl);
   if(LOCAL_DEMO&&document.getElementById('remember-key').checked){
    localStorage.setItem('nexora_local_api_key',state.apiKey);
   }else if(LOCAL_DEMO){localStorage.removeItem('nexora_local_api_key')}
