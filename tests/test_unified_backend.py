@@ -38,6 +38,20 @@ class UnifiedBackendTests(unittest.TestCase):
         self.assertEqual(self.client.get("/scans").status_code, 401)
         self.assertEqual(self.client.get("/scans", headers=self.headers).json(), [])
 
+    def test_public_dns_preview_does_not_authorize_scanning(self):
+        fake_answer = (2, 1, 6, "", ("8.8.8.8", 0))
+        with patch.dict(os.environ, {"ALLOWED_TARGETS": ""}):
+            with patch.object(main.socket, "getaddrinfo", return_value=[fake_answer]) as resolver:
+                with patch.object(main, "run_nmap_scan") as nmap:
+                    result = self.client.post("/scans", headers=self.headers,
+                        json={"action": "dns_preview", "target": "https://classroom.example.com"})
+        self.assertEqual(result.status_code, 200, result.text)
+        self.assertEqual(result.json()["resolved_ips"], ["8.8.8.8"])
+        self.assertFalse(result.json()["authorized"])
+        self.assertIsNone(result.json()["scan_ip"])
+        resolver.assert_called_once()
+        nmap.assert_not_called()
+
     def test_unsupported_scan_requires_consent(self):
         req = {"module": "code", "filename": "sample.py", "content": "print('hi')"}
         self.assertEqual(self.client.post("/scans", json=req, headers=self.headers).status_code, 400)
