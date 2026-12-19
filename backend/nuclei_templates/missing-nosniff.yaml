@@ -1,0 +1,23 @@
+id: nexora-missing-nosniff
+
+info:
+  name: Response lacks X-Content-Type-Options nosniff
+  author: nexora
+  severity: low
+  description: Basic response headers do not advertise nosniff.
+  tags: nexora,safe,headers
+
+http:
+  - method: HEAD
+    path:
+      - "{{BaseURL}}/"
+    redirects: false
+    matchers-condition: and
+    matchers:
+      - type: status
+        status: [200, 204, 301, 302, 307, 308]
+      - type: word
+        part: header
+        words:
+          - "x-content-type-options: nosniff"
+        negative: true
