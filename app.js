@@ -7,8 +7,11 @@ const MODULES={
  container:{name:'Container Security',icon:'▣',desc:'Review Dockerfile stages, runtime user, pinned images, risky commands and secrets.',engine:'Trivy config (optional) · Dockerfile rules',state:'Available',detail:'Static checks for final-stage USER, base image tags, remote shell scripts, secret-like variables, ADD and permissive file modes. Trivy configuration checks and an optional, explicitly approved image-CVE scan are available when the full engine is enabled.'},
  cloud:{name:'Cloud & IaC',icon:'☁',desc:'Check Terraform, JSON and YAML configuration with contextual policy rules.',engine:'Checkov (optional) · IaC rules',state:'Available',detail:'Review ingress, IAM actions, storage exposure, encryption and Kubernetes privileges with file/line evidence. No cloud API or credentials accessed.'}
 };const LOCAL_DEMO=location.protocol==='http:'&&['localhost','127.0.0.1'].includes(location.hostname);
-const savedLocalKey=LOCAL_DEMO?(localStorage.getItem('nexora_local_api_key')||''):'';
-const state={view:'overview',module:'network',apiUrl:sessionStorage.getItem('nexora_api_url')||(LOCAL_DEMO?(localStorage.getItem('nexora_local_api_url')||'http://127.0.0.1:8000'):(window.NEXORA_API_URL||'')),apiKey:savedLocalKey,reports:(()=>{try{const r=JSON.parse(sessionStorage.getItem('nexora_last_report')||'null');return r?[{...r,findings:(r.findings||[]).length}]:[]}catch{return[]}})(),current:null,busy:false,health:false};
+// When served from the private gateway, keys stay in .env on the server.
+const LOCAL_PROXY=LOCAL_DEMO&&location.port==='5500';
+if(LOCAL_PROXY)localStorage.removeItem('nexora_local_api_key');
+const savedLocalKey=LOCAL_DEMO&&!LOCAL_PROXY?(localStorage.getItem('nexora_local_api_key')||''):'';
+const state={view:'overview',module:'network',apiUrl:LOCAL_PROXY?(location.origin+'/api'):(sessionStorage.getItem('nexora_api_url')||(LOCAL_DEMO?(localStorage.getItem('nexora_local_api_url')||'http://127.0.0.1:8000'):(window.NEXORA_API_URL||''))),apiKey:savedLocalKey,reports:(()=>{try{const r=JSON.parse(sessionStorage.getItem('nexora_last_report')||'null');return r?[{...r,findings:(r.findings||[]).length}]:[]}catch{return[]}})(),current:null,busy:false,health:false};
 const page=document.getElementById('page'); const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const dateFmt=v=>{try{return new Date(v).toLocaleString()}catch{return v}};
 const serviceDetection=v=>v==='probed'?'Nmap probed':v==='table'?'Nmap port lookup':v==='port_heuristic'?'Port-based guess':'Not identified';
@@ -41,14 +44,14 @@ function footer(){return `<div class="footer-note">Nexora VulnScan · Research a
 function render(){document.querySelectorAll('.nav-item').forEach(n=>n.classList.toggle('selected',n.dataset.view===state.view||(state.view==='new-scan'&&n.dataset.module===state.module)));const titles={overview:'Overview','new-scan':'New Assessment',history:'Scan History',reports:'Reports & Evidence'};document.getElementById('crumb').textContent=titles[state.view];document.getElementById('today').textContent=new Date().toLocaleDateString(undefined,{day:'numeric',month:'short',year:'numeric'});page.innerHTML=state.view==='overview'?overview():state.view==='new-scan'?renderHeader('New assessment','Choose a scanner module and configure an authorized security assessment.')+`<div class="section-head"><h2>Select scanner</h2></div><div class="module-grid" style="margin-bottom:23px">${Object.entries(MODULES).map(([id,m])=>`<button class="module-card" data-open-module="${id}" style="text-align:left;border-color:${state.module===id?'#bba3fc':''}"><div class="glyph">${m.icon}</div><h3>${m.name}</h3><p>${m.engine}</p><div class="card-foot">${statusPill(m.state)}</div></button>`).join('')}</div>`+scanForm()+footer():state.view==='history'?history():reports()}
 function go(view){state.view=view;render();window.scrollTo({top:0,behavior:'smooth'})}
 function openModule(id){state.module=id;go('new-scan')}
-async function api(path,options={}){let headers={'Authorization':'Bearer '+state.apiKey,...options.headers};const response=await fetch(state.apiUrl.replace(/\/$/,'')+path,{...options,headers});let content=await response.json().catch(()=>({}));if(!response.ok)throw Error(typeof content.detail==='string'?content.detail:`Request failed (${response.status})`);return content}
-async function checkHealth(){const dot=document.getElementById('api-dot'),label=document.getElementById('api-status');if(!state.apiUrl){state.health=false;dot.className='status-dot offline';label.textContent='Backend not configured';return false}try{const controller=new AbortController();let timeout=setTimeout(()=>controller.abort(),4500);let r=await fetch(state.apiUrl.replace(/\/$/,'')+'/health',{signal:controller.signal});clearTimeout(timeout);if(!r.ok)throw Error('unavailable');const info=await r.json().catch(()=>({}));state.health=!!info.api_ready;dot.className='status-dot '+(state.health?'online':'offline');label.textContent=!state.health?'Scanner offline':info.network_scope_configured?'Backend online':'Backend online · network IP scope needed'}catch(e){state.health=false;dot.className='status-dot offline';label.textContent='Scanner offline'}return state.health}
-async function fetchReports(){if(!state.apiKey)return;try{const remote=await api('/scans');const merged=new Map([...state.reports,...remote].map(r=>[r.id,r]));state.reports=[...merged.values()].sort((a,b)=>String(b.created_at).localeCompare(String(a.created_at))).slice(0,30);render()}catch(e){console.warn('Could not load private scan history:',e.message)}}
+async function api(path,options={}){let headers={...(LOCAL_PROXY?{}:{'Authorization':'Bearer '+state.apiKey}),...options.headers};const response=await fetch(state.apiUrl.replace(/\/$/,'')+path,{...options,headers});let content=await response.json().catch(()=>({}));if(!response.ok)throw Error(typeof content.detail==='string'?content.detail:`Request failed (${response.status})`);return content}
+async function checkHealth(){const dot=document.getElementById('api-dot'),label=document.getElementById('api-status');if(!state.apiUrl){state.health=false;dot.className='status-dot offline';label.textContent='Backend not configured';return false}try{const controller=new AbortController();let timeout=setTimeout(()=>controller.abort(),4500);let r=await fetch(state.apiUrl.replace(/\/$/,'')+'/health',{signal:controller.signal});clearTimeout(timeout);if(!r.ok)throw Error('unavailable');const info=await r.json().catch(()=>({}));state.health=!!info.api_ready&&(!LOCAL_PROXY||info.local_proxy_authenticated===true);dot.className='status-dot '+(state.health?'online':'offline');label.textContent=LOCAL_PROXY?(state.health?'Local secure connection active':'Local gateway could not authenticate Docker (check .env)'):(!state.health?'Scanner offline':info.network_scope_configured?'Backend online':'Backend online · network IP scope needed')}catch(e){state.health=false;dot.className='status-dot offline';label.textContent=LOCAL_PROXY?'Start local_dashboard.py (stop old http.server)':'Scanner offline'}return state.health}
+async function fetchReports(){if(!state.apiKey&&!LOCAL_PROXY)return;try{const remote=await api('/scans');const merged=new Map([...state.reports,...remote].map(r=>[r.id,r]));state.reports=[...merged.values()].sort((a,b)=>String(b.created_at).localeCompare(String(a.created_at))).slice(0,30);render()}catch(e){console.warn('Could not load private scan history:',e.message)}}
 async function readReport(id){try{const cached=JSON.parse(sessionStorage.getItem('nexora_last_report')||'null');state.current=cached&&cached.id===id?cached:await api('/scans/'+encodeURIComponent(id));go('reports')}catch(e){alert('Could not retrieve scan: '+e.message)}}
 async function previewNetworkTarget(){
  const el=document.getElementById('resolve-result'),field=document.getElementById('target'),btn=document.getElementById('resolve-btn');
  if(!el||!field)return;
- if(!state.apiKey){el.textContent='Set your API key in Settings before resolving an approved target.';el.className='form-message error';return;}
+ if(!state.apiKey&&!LOCAL_PROXY){el.textContent='Set your API key in Settings before resolving an approved target.';el.className='form-message error';return;}
  if(!field.value.trim()){el.textContent='Enter an approved URL, domain, or IPv4.';el.className='form-message error';return;}
  btn.disabled=true;el.textContent='Resolving public DNS only; no security requests are sent…';el.className='form-message';
  try{
@@ -58,24 +61,26 @@ async function previewNetworkTarget(){
  }catch(err){el.textContent='DNS preview failed: '+err.message;el.className='form-message error'}
  finally{btn.disabled=false}
 }
-async function runScan(){const msg=document.getElementById('scan-message'),consent=document.getElementById('consent').checked;if(!consent){msg.textContent='Confirm that you are authorized to assess this target or content.';msg.className='form-message error';return}if(!state.apiKey){msg.textContent='Connect the API in Settings before scanning.';msg.className='form-message error';showSettings();return}const payload={module:state.module,consent:true};if(state.module==='network'||state.module==='web'||state.module==='nuclei'){const field=document.getElementById('target');payload.target=field?field.value.trim():'';if(!payload.target){msg.textContent=state.module==='web'?'Enter a domain on the server allowlist.':'Enter a URL, domain or IPv4 target on the server allowlist.';msg.className='form-message error';return}}else{payload.filename=document.getElementById('source-filename').value.trim();payload.content=document.getElementById('source-content').value;if(state.module==='container'){const ref=document.getElementById('image-ref')?.value.trim();if(ref){payload.image_ref=ref;payload.content='';}}if(!payload.content.trim()&&!payload.image_ref){msg.textContent='Paste the file text or enter an approved image reference.';msg.className='form-message error';return}if(payload.content.length>25000){msg.textContent='Text limit is 25,000 characters.';msg.className='form-message error';return}}state.busy=true;const run=document.getElementById('run-btn');run.disabled=true;run.textContent='Scanning…';msg.textContent='Running '+MODULES[state.module].name+' checks. Please wait.';msg.className='form-message';try{state.current=await api('/scans',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)});state.reports=[{...state.current,findings:(state.current.findings||[]).length},...state.reports.filter(r=>r.id!==state.current.id)].slice(0,30);sessionStorage.setItem('nexora_last_report',JSON.stringify(state.current));msg.textContent=state.current.status==='failed'?'Engine run failed or was incomplete; check the report status.':'Check completed. Review the scope and findings below.';msg.className='form-message success';await fetchReports();render()}catch(e){msg.textContent='Scan failed: '+e.message;msg.className='form-message error'}finally{state.busy=false;if(document.getElementById('run-btn')){document.getElementById('run-btn').disabled=false;document.getElementById('run-btn').textContent='▶ Run '+MODULES[state.module].name+' check'}}}
+async function runScan(){const msg=document.getElementById('scan-message'),consent=document.getElementById('consent').checked;if(!consent){msg.textContent='Confirm that you are authorized to assess this target or content.';msg.className='form-message error';return}if(!state.apiKey&&!LOCAL_PROXY){msg.textContent='Connect the API in Settings before scanning.';msg.className='form-message error';showSettings();return}const payload={module:state.module,consent:true};if(state.module==='network'||state.module==='web'||state.module==='nuclei'){const field=document.getElementById('target');payload.target=field?field.value.trim():'';if(!payload.target){msg.textContent=state.module==='web'?'Enter a domain on the server allowlist.':'Enter a URL, domain or IPv4 target on the server allowlist.';msg.className='form-message error';return}}else{payload.filename=document.getElementById('source-filename').value.trim();payload.content=document.getElementById('source-content').value;if(state.module==='container'){const ref=document.getElementById('image-ref')?.value.trim();if(ref){payload.image_ref=ref;payload.content='';}}if(!payload.content.trim()&&!payload.image_ref){msg.textContent='Paste the file text or enter an approved image reference.';msg.className='form-message error';return}if(payload.content.length>25000){msg.textContent='Text limit is 25,000 characters.';msg.className='form-message error';return}}state.busy=true;const run=document.getElementById('run-btn');run.disabled=true;run.textContent='Scanning…';msg.textContent='Running '+MODULES[state.module].name+' checks. Please wait.';msg.className='form-message';try{state.current=await api('/scans',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)});state.reports=[{...state.current,findings:(state.current.findings||[]).length},...state.reports.filter(r=>r.id!==state.current.id)].slice(0,30);sessionStorage.setItem('nexora_last_report',JSON.stringify(state.current));msg.textContent=state.current.status==='failed'?'Engine run failed or was incomplete; check the report status.':'Check completed. Review the scope and findings below.';msg.className='form-message success';await fetchReports();render()}catch(e){msg.textContent='Scan failed: '+e.message;msg.className='form-message error'}finally{state.busy=false;if(document.getElementById('run-btn')){document.getElementById('run-btn').disabled=false;document.getElementById('run-btn').textContent='▶ Run '+MODULES[state.module].name+' check'}}}
 function showSettings(){
  document.getElementById('api-url').value=state.apiUrl;
- document.getElementById('api-key').value=state.apiKey;
- document.getElementById('remember-key-wrap').hidden=!LOCAL_DEMO;
- document.getElementById('remember-key').checked=LOCAL_DEMO && (!!localStorage.getItem('nexora_local_api_key') || !state.apiKey);
+ document.getElementById('api-url').readOnly=LOCAL_PROXY;
+ document.getElementById('api-key-wrap').hidden=LOCAL_PROXY;
+ document.getElementById('api-key').value=LOCAL_PROXY?'':state.apiKey;
+ document.getElementById('remember-key-wrap').hidden=LOCAL_PROXY||!LOCAL_DEMO;
+ document.getElementById('remember-key').checked=LOCAL_DEMO&&!LOCAL_PROXY && (!!localStorage.getItem('nexora_local_api_key') || !state.apiKey);
  document.getElementById('settings-overlay').classList.remove('hidden');
- document.getElementById('settings-message').textContent='';
+ document.getElementById('settings-message').textContent=LOCAL_PROXY?'Local private gateway: the API key stays in .env and never enters your browser.':'';
 }
 function closeSettings(){document.getElementById('settings-overlay').classList.add('hidden')}
 async function verifyCredentials(url,key){
  if(!/^https?:\/\//.test(url))throw Error('Enter a complete HTTP(S) backend URL.');
  if(location.protocol==='https:'&&url.startsWith('http:'))throw Error('HTTPS dashboard requires an HTTPS backend.');
- if(!key)throw Error('Enter your API key from the local .env file.');
+ if(!key&&!LOCAL_PROXY)throw Error('Enter your API key from the local .env file.');
  const controller=new AbortController(), timer=setTimeout(()=>controller.abort(),6000);
  try{
   const response=await fetch(url.replace(/\/$/,'')+'/scans',{
-   method:'GET',headers:{'Authorization':'Bearer '+key},
+   method:'GET',headers:LOCAL_PROXY?{}:{'Authorization':'Bearer '+key},
    cache:'no-store',signal:controller.signal
   });
   if(response.status===401)throw Error('Invalid API key (401). Use the current value from your local .env file.');
@@ -87,21 +92,27 @@ async function verifyCredentials(url,key){
  }finally{clearTimeout(timer)}
 }
 async function saveSettings(){
- const proposedUrl=document.getElementById('api-url').value.trim().replace(/\/$/,'');
- const proposedKey=document.getElementById('api-key').value.trim();
+ const proposedUrl=LOCAL_PROXY?(location.origin+'/api'):document.getElementById('api-url').value.trim().replace(/\/$/,'');
+ const proposedKey=LOCAL_PROXY?'':document.getElementById('api-key').value.trim();
  const message=document.getElementById('settings-message');
  const save=document.getElementById('save-settings');
  save.disabled=true;
- message.textContent='Checking API key against the protected backend…';
+ message.textContent=LOCAL_PROXY?'Checking private gateway access…':'Checking API key against the protected backend…';
  try{
   await verifyCredentials(proposedUrl,proposedKey);
   state.apiUrl=proposedUrl;state.apiKey=proposedKey;
-  sessionStorage.setItem('nexora_api_url',state.apiUrl);
-  if(LOCAL_DEMO)localStorage.setItem('nexora_local_api_url',state.apiUrl);
-  if(LOCAL_DEMO&&document.getElementById('remember-key').checked){
-   localStorage.setItem('nexora_local_api_key',state.apiKey);
-  }else if(LOCAL_DEMO){localStorage.removeItem('nexora_local_api_key')}
-  closeSettings();
+  if(LOCAL_PROXY){
+    localStorage.removeItem('nexora_local_api_key');
+    localStorage.removeItem('nexora_local_api_url');
+    sessionStorage.removeItem('nexora_api_url');
+   }else{
+    sessionStorage.setItem('nexora_api_url',state.apiUrl);
+    if(LOCAL_DEMO)localStorage.setItem('nexora_local_api_url',state.apiUrl);
+    if(LOCAL_DEMO&&document.getElementById('remember-key').checked){
+     localStorage.setItem('nexora_local_api_key',state.apiKey);
+    }else if(LOCAL_DEMO){localStorage.removeItem('nexora_local_api_key')}
+   }
+   closeSettings();
   checkHealth();
   fetchReports();
  }catch(error){message.textContent='Not saved: '+error.message;message.className='form-message error'}
@@ -113,8 +124,8 @@ document.addEventListener('change',async e=>{if(e.target.id!=='source-file-uploa
  const el=document.getElementById('settings-message');
  el.textContent='Testing authenticated API access…';
  try{
-  await verifyCredentials(document.getElementById('api-url').value.trim(),document.getElementById('api-key').value.trim());
-  el.textContent='Authenticated: your API key is accepted. Click Save connection.';
+  await verifyCredentials(LOCAL_PROXY?(location.origin+'/api'):document.getElementById('api-url').value.trim(),LOCAL_PROXY?'':document.getElementById('api-key').value.trim());
+  el.textContent=LOCAL_PROXY?'Local proxy authenticated. No API key entry needed.':'Authenticated: your API key is accepted. Click Save connection.';
   el.className='form-message success';
  }catch(error){el.textContent='Connection test failed: '+error.message;el.className='form-message error'}
 };document.getElementById('forget-key').onclick=()=>{
@@ -124,4 +135,4 @@ document.addEventListener('change',async e=>{if(e.target.id!=='source-file-uploa
  document.getElementById('remember-key').checked=false;
  document.getElementById('settings-message').textContent='Local saved key cleared. Enter the new key and save.';
 };
-document.getElementById('settings-overlay').onclick=e=>{if(e.target.id==='settings-overlay')closeSettings()};render();checkHealth();if(state.apiKey)fetchReports();
+document.getElementById('settings-overlay').onclick=e=>{if(e.target.id==='settings-overlay')closeSettings()};render();checkHealth();if(state.apiKey||LOCAL_PROXY)fetchReports();
