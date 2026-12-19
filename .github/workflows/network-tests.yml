@@ -9,10 +9,16 @@ on:
       - feature/dockerfile-hardening
       - feature/cloud-iac-context-rules
       - feature/unified-fastapi-real-engines
+      - feature/drag-to-explore-slider
+      - main
   pull_request:
     paths:
       - 'backend/**'
       - 'app.js'
+      - 'landing.js'
+      - 'landing.css'
+      - 'index.html'
+      - 'site/**'
       - 'backend/main.py'
       - 'tests/**'
       - '.github/workflows/network-tests.yml'
@@ -33,6 +39,10 @@ jobs:
       - name: Verify Python syntax
         run: python -m compileall -q backend tests
       - name: Verify frontend JavaScript syntax
-        run: node --check app.js
+        run: |
+          node --check app.js
+          node --check landing.js
+          node --check site/app.js
+          node --check site/landing.js
       - name: Run offline unit tests
         run: python -m unittest discover -s tests -v
