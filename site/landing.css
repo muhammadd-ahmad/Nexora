@@ -206,3 +206,7 @@ p{color:#665b68}
 .footer{background:#e8ddcd;border-color:#cdbba7}
 .footer-inner>span{color:#695b64}
 @media(max-width:760px){.site-header-wrap{background:rgba(233,221,205,.98)}.bottom-cta{padding:25px}.nexora-cyber-lesson{border-top-width:5px}}
+
+.public-status-strip{background:#19141d;color:#f2e5d4;text-align:center;padding:9px 16px;font:700 10px/1.5 'DM Sans',system-ui,sans-serif;letter-spacing:.14em}
+.public-status-strip span{color:#b38bdf;margin:0 9px}
+@media(max-width:680px){.public-status-strip{font-size:8px;letter-spacing:.075em}}
