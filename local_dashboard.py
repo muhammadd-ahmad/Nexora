@@ -93,8 +93,8 @@ class LocalDashboardHandler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(payload)
 
-    def _trusted_browser(self, require_origin=False):
-        # Require local Host to prevent DNS-rebinding browser requests.
+    def _trusted_browser(self, require_origin=False, public_asset=False):
+        # Local Host prevents DNS-rebinding attacks, even for static resources.
         if self.headers.get("Host", "").lower() not in ALLOWED_HOSTS:
             return False
         origin = self.headers.get("Origin")
@@ -103,7 +103,10 @@ class LocalDashboardHandler(BaseHTTPRequestHandler):
         if require_origin and origin not in ALLOWED_ORIGINS:
             return False
         fetch_site = self.headers.get("Sec-Fetch-Site")
-        if fetch_site and fetch_site not in {"same-origin", "none"}:
+        # Chrome labels a user clicking a link from an external site as
+        # Sec-Fetch-Site: cross-site. Public dashboard HTML/CSS/JS is safe to
+        # navigate to; the private API must keep strict same-origin checks.
+        if not public_asset and fetch_site and fetch_site not in {"same-origin", "none"}:
             return False
         return True
 
@@ -124,7 +127,7 @@ class LocalDashboardHandler(BaseHTTPRequestHandler):
 
     def do_GET(self):
         path = unquote(urlsplit(self.path).path)
-        if not self._trusted_browser():
+        if not self._trusted_browser(public_asset=path in PUBLIC_FILES):
             self._json(403, {"detail": "Local browser origin required."})
             return
         if path == "/api/health":
