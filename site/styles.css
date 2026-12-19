@@ -53,3 +53,97 @@
 .demo-footnote{font-size:12px;color:#70677c;padding:16px 0 25px;line-height:1.7}
 @media(max-width:800px){.demo-finding-list{grid-template-columns:1fr}}
 @media(max-width:580px){.demo-kpis{grid-template-columns:1fr;gap:9px}.demo-kpi{padding:14px}.demo-kpi>strong{font-size:24px}.demo-banner{align-items:start}}
+
+
+/* Nexora final dashboard palette: ink black, warm beige and royal purple. */
+:root{--purple:#7243ca;--purple-light:#e7daf0;--purple-dark:#4f2a93;--ink:#1d1720;--muted:#6a5e6a;--line:#d6c5b1;--bg:#e9ddcd;--white:#f5ecdf}
+body{background:#e9ddcd;color:#1d1720}
+.app,.main{background:#e9ddcd}
+.sidebar{background:#19141d;color:#eee0cf;border-right:1px solid #3b2b3e}
+.brand{border-color:#4b374e}
+.brand strong{color:#f1e5d3}
+.brand strong span{color:#bda9d1}
+.brand small,.side-group-label,.modules-label{color:#99879d}
+.brand-mark{background:#7243ca;color:#fff}
+.sidebar a{color:#c9a7f0!important}
+.nav-item{color:#c9bbca}
+.nav-item:hover{background:#302537;color:#f4e7d7}
+.nav-item.selected{background:#6b3bbe;color:#fff;border-color:#9e75d9}
+.nav-item.selected span,.nav-item:hover span{color:inherit}
+.sidebar-note{color:#a798ac}
+.sidebar-bottom{border-color:#392d3d}
+.infra{background:#261d2a;border:1px solid #463749;color:#efe0d2}
+.infra b{color:#eaddcd}
+.infra small{color:#ad9bb0}
+.infra button{background:#37273d;color:#ead6fd}
+.main{min-width:0}
+.topbar{background:#f1e7d9;border-color:#d2bfa9}
+.breadcrumb,.date-label{color:#685c66}
+.breadcrumb b{color:#211826}
+.icon-btn{background:#e8d8ca;border-color:#d2bda7;color:#4d3374}
+.avatar{background:#7243ca;color:#f5ebdf}
+.page{background:#e9ddcd}
+.eyebrow{color:#6d40ba}
+.page-title,.section-head h2,.panel-title{color:#201720}
+.page-sub,.section-head p,.panel-sub,.stat-caption{color:#6f626e}
+.stat,.panel,.module-card,.notice,.hero,.table-wrap{background:#f5ece0;border-color:#d8c8b8}
+.module-card:hover,.panel:hover{border-color:#baa5c4}
+.stat-top,.risk-label{color:#776875}
+.stat-num,.module-card h3{color:#211924}
+.stat-icon,.module-card .glyph,.hero .hero-icon{background:#e6d6ed;color:#6840b0}
+.btn{background:#f4eadd;border-color:#cbb7ab;color:#2c2031}
+.btn:hover{border-color:#8f6ac2;background:#eee1d6}
+.btn.primary{background:#7042c5;color:#fff;border-color:#7042c5;box-shadow:0 5px 18px #5731892b}
+.btn.primary:hover{background:#5b30a5}
+.btn.ghost{color:#4f2a88;background:#f5ebdd}
+.btn.ghost:hover{background:#e7d6e9}
+.pill{background:#e6dacd;color:#524258}
+.pill.purple{background:#e8d9f0;color:#6840ad}
+.pill.green{background:#d9ebe0;color:#236646}
+.pill.orange{background:#f1dec8;color:#885614}
+.pill.red{background:#f3d7d5;color:#9e4545}
+.hero{background:linear-gradient(125deg,#e2d0e6,#f1e5d6 82%)}
+.hero h2{color:#1d1721}
+.hero p{color:#67596b}
+.nexora-intro{background:linear-gradient(120deg,#e8d8e7,#f6ecde);border-color:#cdb9d1}
+.nexora-intro h2{color:#231728}
+.nexora-intro p{color:#645a68}
+.nexora-intro-status{color:#544762}
+.risk-row{border-color:#e2d5c6}
+.table-wrap{background:#f5ece0}
+table thead th,th{background:#eadcce;color:#6f5d6e}
+td{color:#5c5360;border-top-color:#dccdbf}
+td strong{color:#292030}
+td code,.demo-finding-bottom code{background:#e7d8ee;color:#6030a8}
+input,textarea,select{background:#faf4eb;border-color:#cdbba8;color:#261d29}
+input:focus,textarea:focus,select:focus{border-color:#8b5fc9;box-shadow:0 0 0 3px #8258cb29}
+label{color:#3d313f}
+.hint,.check-line{color:#706575}
+.notice,.callout{background:#e9deed;border-color:#d6bee2;color:#574563}
+.finding{background:#f7efe4;border-color:#d9c7b4}
+.finding h4{color:#241b2a}
+.finding p{color:#655967}
+.code-box{background:#1c1720;color:#e9d8f2}
+.demo-banner{background:#e6dce9;border-color:#ceb8da;color:#4a335e;box-shadow:none}
+.demo-banner strong{color:#57318f}
+.demo-banner div span{color:#57495c}
+.demo-dot{background:#8153c1}
+.demo-kpi,.demo-finding{background:#f5ece0;border-color:#d8c8b8;box-shadow:0 7px 24px #2a1d3010}
+.demo-kpi>strong,.demo-finding h3{color:#261c2c}
+.demo-kpi>span,.demo-kpi>small,.demo-finding-top>span:last-child{color:#786b79}
+.demo-finding p,.demo-finding p strong{color:#584e5d}
+.demo-finding-bottom{border-color:#dbcfbf}
+.demo-report-head{background:linear-gradient(110deg,#1b1420,#4a277b);color:#f4e8d8}
+.demo-report-head h2,.demo-report-head p{color:#f4e8d8}
+.demo-report-head .pill{background:#e8d9ef;color:#4a2686}
+.demo-footnote,.footer-note{color:#756774}
+.chart{border-color:#d8c7b5}
+.axis{color:#796d77}
+.modal{background:#f3e9dc;color:#201725}
+.modal p{color:#6f6171}
+.xbtn{background:#e4d5ca;color:#35243f}
+@media(max-width:700px){
+ .sidebar{background:#19141d}
+ .sidebar #nav{background:#19141d}
+ .topbar{background:#f1e7d9}
+}
