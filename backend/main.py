@@ -4,7 +4,7 @@ from xml.etree import ElementTree as ET
 from fastapi import FastAPI, HTTPException, Header
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
-from backend import heuristics, engines
+from backend import heuristics, engines, nuclei_engine
 
 app = FastAPI(title='Nexora VulnScan API', version='0.1.0')
 app.add_middleware(CORSMiddleware, allow_origins=[x.strip() for x in os.getenv('FRONTEND_ORIGINS','http://localhost:3000').split(',') if x.strip()], allow_methods=['GET','POST'], allow_headers=['Authorization','Content-Type'])
@@ -258,6 +258,7 @@ def health():
             'semgrep': engine_on and bool(shutil.which('semgrep')),
             'trivy': engine_on and bool(shutil.which('trivy')),
             'checkov': engine_on and bool(shutil.which('checkov')),
+            'nuclei_safe': engine_on and os.getenv('NUCLEI_ENABLED') == '1' and bool(shutil.which('nuclei')),
             'web_headers_tls': True,
             'zap': 'manual-only',
         },
@@ -296,7 +297,7 @@ def event(report, label, details):
 
 @app.post('/scans')
 def scan(req: ScanRequest, authorization: str | None = Header(default=None)):
-    """Unified API contract for all five scanner modules."""
+    """Unified API contract for the core modules and optional Nuclei safe check."""
     api_auth(authorization)
     if req.action == 'dns_preview':
         return dns_preview(req.target)
@@ -306,10 +307,10 @@ def scan(req: ScanRequest, authorization: str | None = Header(default=None)):
         raise HTTPException(400, 'Unsupported action.')
     if not req.consent:
         raise HTTPException(400, 'Confirm you own or are authorized to assess this target/content.')
-    if req.module not in ('network', 'web', 'code', 'container', 'cloud'):
+    if req.module not in ('network', 'web', 'code', 'container', 'cloud', 'nuclei'):
         raise HTTPException(400, 'Unsupported scanner module.')
     is_image = req.module == 'container' and bool(req.image_ref.strip())
-    if req.module in ('network', 'web'):
+    if req.module in ('network', 'web', 'nuclei'):
         # Resolve and authorize *before* opening any external connection.
         scope = resolve_network_target(req.target, require_ip_scope=True)
     elif is_image:
@@ -333,8 +334,8 @@ def scan(req: ScanRequest, authorization: str | None = Header(default=None)):
         report = {
             'id': str(uuid.uuid4()),
             'module': req.module,
-            'module_label': heuristics.MODULES[req.module],
-            'target': scope['hostname'] if req.module in ('network', 'web') else
+            'module_label': heuristics.MODULES.get(req.module, 'Nuclei Safe Web'),
+            'target': scope['hostname'] if req.module in ('network', 'web', 'nuclei') else
                       (req.image_ref.strip() if is_image else f"{heuristics.MODULES[req.module]}: {raw_name}"),
             'scope': '', 'created_at': now(), 'status': 'completed',
             'services': [], 'findings': [], 'events': [],
@@ -363,6 +364,23 @@ def scan(req: ScanRequest, authorization: str | None = Header(default=None)):
                     'scope': 'HEAD / on ports 80/443 with verified TLS; no redirects or crawling.',
                 })
                 event(report, 'web.completed', f"{len(checks)} HTTP/TLS checks.")
+            elif req.module == 'nuclei':
+                # The existing DNS/IP scope gate applies before the subprocess.
+                # The Nuclei worker also requires separate explicit host opt-in.
+                outcome = nuclei_engine.run_nuclei(scope['hostname'])
+                report.update({
+                    'hostname': scope['hostname'], 'resolved_ips': scope['resolved_ips'],
+                    'scan_ip': scope['scan_ip'], 'engine': outcome['name'],
+                    'engine_details': {
+                        'name': outcome['name'], 'status': outcome['status'],
+                        'reason': outcome['reason'], 'heuristics': 'not applicable',
+                    },
+                    'findings': outcome['findings'],
+                    'scope': 'Explicitly approved HTTPS hostname; two reviewed HEAD / templates, no redirects, no crawling, no exploitation.',
+                })
+                if outcome['status'] != 'completed':
+                    report['status'] = 'failed'
+                event(report, 'engine.' + outcome['status'], outcome['name'])
             elif is_image:
                 outcome = engines.run_image_engine(req.image_ref.strip())
                 report['engine'] = 'trivy-image'

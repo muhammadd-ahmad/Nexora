@@ -13,13 +13,27 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 WORKDIR /app
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
-        ca-certificates curl gnupg nmap && \
+        ca-certificates curl gnupg nmap unzip && \
     curl -fsSL https://aquasecurity.github.io/trivy-repo/deb/public.key \
         | gpg --dearmor -o /usr/share/keyrings/trivy.gpg && \
     echo "deb [signed-by=/usr/share/keyrings/trivy.gpg] https://aquasecurity.github.io/trivy-repo/deb generic main" \
         > /etc/apt/sources.list.d/trivy.list && \
     apt-get update && apt-get install -y --no-install-recommends trivy && \
     rm -rf /var/lib/apt/lists/*
+
+# Reviewed, version-pinned Nuclei binary. This worker only runs the local
+# HEAD / templates checked into backend/nuclei_templates.
+ARG NUCLEI_VERSION=3.11.1
+RUN set -eu; \
+    asset="nuclei_${NUCLEI_VERSION}_linux_amd64.zip"; \
+    url="https://github.com/projectdiscovery/nuclei/releases/download/v${NUCLEI_VERSION}"; \
+    curl -fsSL "${url}/${asset}" -o "/tmp/${asset}"; \
+    curl -fsSL "${url}/nuclei_${NUCLEI_VERSION}_checksums.txt" -o /tmp/nuclei-checksums.txt; \
+    cd /tmp; \
+    grep "  ${asset}\$" nuclei-checksums.txt | sha256sum --check -; \
+    unzip -p "/tmp/${asset}" nuclei > /usr/local/bin/nuclei; \
+    chmod 755 /usr/local/bin/nuclei; \
+    rm -f "/tmp/${asset}" /tmp/nuclei-checksums.txt
 
 COPY backend/requirements.txt /app/requirements.txt
 RUN pip install --no-cache-dir -r /app/requirements.txt \

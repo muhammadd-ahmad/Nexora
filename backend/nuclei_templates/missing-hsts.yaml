@@ -1,0 +1,23 @@
+id: nexora-missing-hsts
+
+info:
+  name: HTTPS response lacks HSTS
+  author: nexora
+  severity: low
+  description: A basic HEAD response was observed without a Strict-Transport-Security header.
+  tags: nexora,safe,headers
+
+http:
+  - method: HEAD
+    path:
+      - "{{BaseURL}}/"
+    redirects: false
+    matchers-condition: and
+    matchers:
+      - type: status
+        status: [200, 204, 301, 302, 307, 308]
+      - type: word
+        part: header
+        words:
+          - "strict-transport-security:"
+        negative: true
