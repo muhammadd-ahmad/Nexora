@@ -16,6 +16,82 @@ const HOSTED_PUBLIC=!LOCAL_DEMO;
 if(HOSTED_PUBLIC){for(const module of Object.values(MODULES))module.state='Local backend';}
 
 const state={view:'overview',module:'network',apiUrl:LOCAL_PROXY?(location.origin+'/api'):(sessionStorage.getItem('nexora_api_url')||(LOCAL_DEMO?(localStorage.getItem('nexora_local_api_url')||'http://127.0.0.1:8000'):(window.NEXORA_API_URL||''))),apiKey:savedLocalKey,reports:(()=>{try{const r=JSON.parse(sessionStorage.getItem('nexora_last_report')||'null');return r?[{...r,findings:(r.findings||[]).length}]:[]}catch{return[]}})(),current:null,busy:false,health:false};
+
+/* PUBLIC DEMONSTRATION ONLY: fabricated illustrative examples, never actual security results.
+   Reserved .example hostnames and training filenames are used to prevent accusations
+   against real websites. These rows are never submitted to the private API. */
+const DEMO_ACTIVITY=[3,4,2,5,6,4,7];
+const DEMO_SAMPLE_ITEMS=[
+ {id:'demo-web-001',module:'web',target:'demo-web.example',when:'2026-12-19T13:10:00Z',severity:'low',findings:[
+  ['Missing HTTP Strict Transport Security (HSTS)','low','Simulated HTTPS response without Strict-Transport-Security.','Serve HSTS only after HTTPS is correctly configured across the intended hostnames.'],
+  ['Missing X-Content-Type-Options','low','Simulated HEAD response lacks X-Content-Type-Options.','Send X-Content-Type-Options: nosniff with appropriate Content-Type values.']]},
+ {id:'demo-code-002',module:'code',target:'training-app/source.py',when:'2026-12-19T11:40:00Z',severity:'high',findings:[
+  ['Unsafe eval() usage','high','Simulated source contains eval(user_input) in training-app/source.py:18.','Avoid evaluating untrusted input; use an explicit parser or allowlisted operations.'],
+  ['Potential hardcoded credential','medium','Simulated source contains an API_KEY assignment in training-app/config.py:9.','Use secret storage and rotate exposed credentials in a real remediation.']]},
+ {id:'demo-cloud-003',module:'cloud',target:'training-infra/main.tf',when:'2026-12-18T16:25:00Z',severity:'high',findings:[
+  ['SSH rule exposed to the internet','high','Simulated Terraform ingress allows 0.0.0.0/0 on port 22.','Restrict ingress to trusted administrator IP addresses and use a bastion or VPN.'],
+  ['Storage encryption not declared','medium','Simulated example storage configuration lacks an encryption setting.','Use provider-managed or customer-managed encryption according to policy.']]},
+ {id:'demo-network-004',module:'network',target:'lab-node.example',when:'2026-12-18T09:15:00Z',severity:'medium',findings:[
+  ['Review exposed SSH service','medium','Simulated TCP port 22 reported open in a lab snapshot.','Restrict management ports using firewall rules and strong authentication.']]},
+ {id:'demo-container-005',module:'container',target:'training-image:1.0',when:'2026-12-17T15:40:00Z',severity:'medium',findings:[
+  ['Container defaults to privileged user','medium','Simulated Dockerfile ends without a USER instruction.','Create and use an unprivileged runtime user.'],
+  ['Base image version not pinned','low','Simulated FROM node:latest in the training Dockerfile.','Pin a maintained image by immutable digest when practicable.']]},
+ {id:'demo-nuclei-006',module:'nuclei',target:'demo-security.example',when:'2026-12-16T12:30:00Z',severity:'low',findings:[
+  ['HTTPS response lacks HSTS','low','Illustrative Nuclei rule match on a fictional example hostname.','Set Strict-Transport-Security only when the HTTPS deployment is ready.'],
+  ['Response lacks nosniff','low','Illustrative Nuclei header match; no request was made.','Configure X-Content-Type-Options: nosniff.']]},
+ {id:'demo-web-007',module:'web',target:'sample-portal.example',when:'2026-12-15T10:25:00Z',severity:'medium',findings:[
+  ['Cookie missing Secure attribute','medium','A fictional Set-Cookie response omits the Secure attribute.','Set Secure, HttpOnly and appropriate SameSite attributes on session cookies.']]},
+ {id:'demo-code-008',module:'code',target:'lab-package/package.json',when:'2026-12-14T08:10:00Z',severity:'low',findings:[
+  ['Review outdated dependency','low','A fictional dependency is marked as outdated for illustration only.','Review vendor advisories and update tested dependencies.']]}
+];
+const DEMO_REPORTS=DEMO_SAMPLE_ITEMS.map(item=>({
+ id:item.id,target:item.target,module:item.module,module_label:MODULES[item.module].name,
+ created_at:item.when,status:'Demo sample',demo:true,integrity_verified:false,sha256:null,
+ engine:'illustration-only',scope:'Fictional training example; no requests, scans or verification occurred.',
+ services:item.module==='network'?[{port:22,protocol:'tcp',service:'ssh',product:'Fictional service',version:'—',detection_method:'demo',confidence:null}]:[],
+ findings:item.findings.map(([title,severity,evidence,recommendation])=>({
+  title,severity,evidence,recommendation,validation:'Illustrative only — not tested or validated.'
+ })),
+ engine_details:{name:'Illustration only',status:'not run',reason:'Static demonstration record, not a scan result.',heuristics:'Not applicable'},
+ events:[]
+}));
+if(HOSTED_PUBLIC){
+ state.reports=DEMO_REPORTS.map(r=>({...r,findings:r.findings.length}));
+ state.current=DEMO_REPORTS[0];
+}
+const demoBanner=()=>'<div class="demo-banner" role="note"><span class="demo-dot"></span><div><strong>DEMO DATA — SIMULATED</strong><span>Fictional training examples only. No scan was run, and no evidence integrity was verified.</span></div></div>';
+function demoChart(){
+ const data=DEMO_ACTIVITY, labels=['Mon','Tue','Wed','Thu','Fri','Sat','Sun'], max=8;
+ const coords=data.map((n,i)=>({x:42+i*94,y:165-(n/max)*134}));
+ const path=coords.map((p,i)=>(i?'L':'M')+p.x+' '+p.y).join(' ');
+ const area=path+' L '+coords[coords.length-1].x+' 174 L '+coords[0].x+' 174 Z';
+ return '<div class="chart demo-chart"><svg viewBox="0 0 650 195" role="img" aria-label="Simulated assessments per day from Monday to Sunday, values 3, 4, 2, 5, 6, 4, 7"><defs><linearGradient id="demoChartFill" x1="0" y1="0" x2="0" y2="1"><stop stop-color="#7c3aed" stop-opacity=".25"/><stop offset="1" stop-color="#7c3aed" stop-opacity=".01"/></linearGradient></defs>'+
+ [0,2,4,6,8].map(n=>'<line x1="35" x2="625" y1="'+(165-n/max*134)+'" y2="'+(165-n/max*134)+'" stroke="#eae8f2" stroke-width="1"/><text x="15" y="'+(169-n/max*134)+'" font-size="10" fill="#778094">'+n+'</text>').join('')+
+ '<path d="'+area+'" fill="url(#demoChartFill)"/><path d="'+path+'" stroke="#7c3aed" stroke-width="3.5" stroke-linejoin="round" fill="none"/>'+
+ coords.map((p,i)=>'<circle cx="'+p.x+'" cy="'+p.y+'" r="5" stroke="#fff" stroke-width="2" fill="#7c3aed"><title>'+labels[i]+': '+data[i]+' simulated assessments</title></circle>').join('')+
+ '</svg></div><div class="axis">'+labels.map(x=>'<span>'+x+'</span>').join('')+'</div>';
+}
+function demoFindingCards(){
+ const all=DEMO_REPORTS.flatMap(r=>r.findings.map(f=>({...f,report:r})));
+ const scores={high:0,medium:0,low:0};
+ for(const f of all){if(f.severity in scores)scores[f.severity]++;}
+ return demoBanner()+
+ '<div class="demo-kpis">'+Object.entries(scores).map(([severity,count])=>'<div class="demo-kpi"><span>'+severity.toUpperCase()+' SEVERITY</span><strong>'+count+'</strong><small>Illustrative findings</small></div>').join('')+'</div>'+
+ '<div class="section-head"><div><h2>Example findings & remediation</h2><p>Training records based on common security scenarios, not real tested websites.</p></div></div>'+
+ '<div class="demo-finding-list">'+all.map((f,i)=>'<article class="demo-finding"><div class="demo-finding-top">'+statusPill(f.severity)+'<span>EXAMPLE '+String(i+1).padStart(2,'0')+'</span></div><h3>'+esc(f.title)+'</h3><p><strong>Simulated evidence:</strong> '+esc(f.evidence)+'</p><p><strong>Recommended fix:</strong> '+esc(f.recommendation)+'</p><div class="demo-finding-bottom"><code>'+esc(f.report.target)+'</code><button class="btn tiny ghost" data-report="'+esc(f.report.id)+'">View sample →</button></div></article>').join('')+'</div>';
+}
+function demoReportDetails(r){
+ const items=r.findings||[];
+ return demoBanner()+
+ '<div class="section-head"><h2>Example assessment report</h2><button class="btn tiny ghost" data-download>↓ Export demo JSON</button></div>'+
+ '<div class="demo-report-head"><span class="pill purple">SIMULATED RECORD</span><h2>'+esc(r.module_label)+'</h2><p>'+esc(r.target)+' · '+esc(dateFmt(r.created_at))+'</p>'+
+ '<p>Training example only. The displayed observations, findings and remediation are illustrative, not the result of a security assessment.</p></div>'+
+ '<div class="demo-kpis"><div class="demo-kpi"><span>STATUS</span><strong style="font-size:21px">Sample</strong><small>Not executed</small></div><div class="demo-kpi"><span>FINDINGS</span><strong>'+items.length+'</strong><small>Illustrative issues</small></div><div class="demo-kpi"><span>EVIDENCE</span><strong style="font-size:21px">N/A</strong><small>No SHA-256 verification</small></div></div>'+
+ '<div class="section-head"><h2>Illustrative findings & remediation</h2></div>'+
+ items.map(f=>'<article class="finding"><div class="finding-header">'+statusPill(f.severity)+'<h4>'+esc(f.title)+'</h4></div><p><b>Example evidence:</b> '+esc(f.evidence)+'</p><p><b>Recommendation:</b> '+esc(f.recommendation)+'</p><p><b>Validation:</b> Not tested. This is demo data only.</p></article>').join('')+
+ '<p class="demo-footnote">No audit log or real hash is provided for simulated data. Start a permitted assessment in your local Nexora environment to obtain genuine reports.</p>';
+}
+
 const page=document.getElementById('page'); const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const dateFmt=v=>{try{return new Date(v).toLocaleString()}catch{return v}};
 const serviceDetection=v=>v==='probed'?'Nmap probed':v==='table'?'Nmap port lookup':v==='port_heuristic'?'Port-based guess':'Not identified';
