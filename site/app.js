@@ -46,7 +46,7 @@ const DEMO_SAMPLE_ITEMS=[
 ];
 const DEMO_REPORTS=DEMO_SAMPLE_ITEMS.map(item=>({
  id:item.id,target:item.target,module:item.module,module_label:MODULES[item.module].name,
- created_at:item.when,status:'Demo sample',demo:true,integrity_verified:false,sha256:null,
+ created_at:item.when,status:'Illustrative',demo:true,integrity_verified:false,sha256:null,
  engine:'illustration-only',scope:'Fictional training example; no requests, scans or verification occurred.',
  services:item.module==='network'?[{port:22,protocol:'tcp',service:'ssh',product:'Fictional service',version:'—',detection_method:'demo',confidence:null}]:[],
  findings:item.findings.map(([title,severity,evidence,recommendation])=>({
