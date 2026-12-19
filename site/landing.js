@@ -119,3 +119,82 @@ nav.querySelectorAll('a').forEach(a=>a.addEventListener('click',()=>{nav.classLi
   }
   updateCounter();
 })();
+
+
+/* Nexora security-awareness sequence. Scroll entrance, 3D crossfades and swipe.
+   Motion respects prefers-reduced-motion; no autoplay for important advice. */
+(function initCyberAwareness(){
+ const section=document.querySelector('.nexora-cyber-lesson');
+ if(!section)return;
+ const deck=section.querySelector('[data-cyber-deck]');
+ const slides=Array.from(section.querySelectorAll('[data-cyber-tip]'));
+ const counter=section.querySelector('[data-cyber-count]');
+ const progress=section.querySelector('[data-cyber-progress]');
+ const prev=section.querySelector('[data-cyber-prev]');
+ const next=section.querySelector('[data-cyber-next]');
+ const bg=section.querySelector('.cyber-lesson-bg');
+ if(!deck||slides.length!==5||!counter||!progress||!prev||!next)return;
+ const reduced=window.matchMedia('(prefers-reduced-motion: reduce)');
+ let index=0, gestureStart=null, parallaxPending=false;
+ function setActive(i){
+  index=(i+slides.length)%slides.length;
+  slides.forEach((card,n)=>{
+   const active=n===index;
+   card.classList.toggle('is-active',active);
+   card.classList.toggle('is-before',n<index);
+   card.classList.toggle('is-next',n>index);
+   card.setAttribute('aria-hidden',String(!active));
+   if('inert' in card)card.inert=!active;
+  });
+  counter.textContent=String(index+1).padStart(2,'0')+' / '+String(slides.length).padStart(2,'0');
+  progress.style.width=((index+1)/slides.length*100)+'%';
+ }
+ prev.addEventListener('click',()=>setActive(index-1));
+ next.addEventListener('click',()=>setActive(index+1));
+ deck.addEventListener('keydown',event=>{
+  if(!['ArrowLeft','ArrowRight','Home','End'].includes(event.key))return;
+  event.preventDefault();
+  if(event.key==='Home')setActive(0);
+  else if(event.key==='End')setActive(slides.length-1);
+  else setActive(index+(event.key==='ArrowRight'?1:-1));
+ });
+ deck.addEventListener('pointerdown',event=>{
+  if(event.target.closest('button,a'))return;
+  if(event.pointerType==='mouse'&&event.button!==0)return;
+  gestureStart={x:event.clientX,y:event.clientY,id:event.pointerId};
+ },{passive:true});
+ deck.addEventListener('pointerup',event=>{
+  if(!gestureStart||gestureStart.id!==event.pointerId)return;
+  const dx=event.clientX-gestureStart.x,dy=event.clientY-gestureStart.y;
+  gestureStart=null;
+  if(Math.abs(dx)>55&&Math.abs(dx)>Math.abs(dy)*1.35)setActive(index+(dx<0?1:-1));
+ });
+ deck.addEventListener('pointercancel',()=>{gestureStart=null;});
+ setActive(0);
+
+ const reveals=section.querySelectorAll('[data-cyber-reveal]');
+ if(!reduced.matches&&'IntersectionObserver' in window){
+  const observer=new IntersectionObserver((entries)=>{
+   entries.forEach(entry=>{
+    if(entry.isIntersecting){entry.target.classList.add('is-shown');observer.unobserve(entry.target)}
+   });
+  },{threshold:.12});
+  reveals.forEach(el=>observer.observe(el));
+ } else reveals.forEach(el=>el.classList.add('is-shown'));
+
+ function parallax(){
+  parallaxPending=false;
+  if(reduced.matches||!bg)return;
+  const rect=section.getBoundingClientRect();
+  if(rect.bottom<0||rect.top>window.innerHeight)return;
+  const move=Math.max(-24,Math.min(24,-rect.top*.05));
+  bg.style.transform='translate3d(0,'+move.toFixed(1)+'px,0) scale(1.05)';
+ }
+ if(bg&&!reduced.matches){
+  window.addEventListener('scroll',()=>{
+   if(parallaxPending)return;
+   parallaxPending=true;
+   window.requestAnimationFrame(parallax);
+  },{passive:true});
+ }
+})();
