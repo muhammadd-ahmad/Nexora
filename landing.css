@@ -153,3 +153,56 @@ body{background:#fff;color:#171421}
 .scanners-section{background:#f8f6fc}
 .cyber-lesson-intro{max-width:745px}
 .cyber-lesson-shell{padding-bottom:90px}
+
+
+/* Nexora final palette: matte black / warm beige / royal purple */
+:root{--purple:#7243ca;--dark:#171219;--muted:#615564;--light:#e9ddcd;--border:#d1bfab;--beige:#e8ddcd;--beige-card:#f3ebdf;--black:#151116}
+html{scroll-behavior:smooth}
+body{background:var(--beige)!important;color:var(--black)!important}
+p{color:#665b68}
+.site-header-wrap{background:rgba(233,221,205,.94);border-color:#d6c4b2;box-shadow:0 2px 14px #26182c0b}
+.site-header,.site-header a,.site-header .nav a{color:#241c29}
+.logo{color:#191319}
+.mark,.button-primary{background:#7243ca;color:#fff}
+.button-outline{border-color:#a893bd;color:#381c5f;background:transparent}
+.button-outline:hover{background:#ede3d5}
+.hero{background:transparent}
+.hero h1,.section-header h2,.drag-gallery-intro h2,.bottom-cta h2{color:#19141b}
+.hero-copy>p,.section-header p{color:#66596b}
+.eyebrow{background:#e2d1eb;color:#56339e}
+.trust-strip{background:#e0d0be;border-color:#cdbda8}
+.strip-inner>span,.strip-inner>div{color:#594c5b}
+.feature-card,.scanner-card,.mock-window,.mock-panel,.floating-card{background:#f5eddf;border-color:#d5c3b0}
+.feature-card.featured{background:#e4d9ed;border-color:#cdbbdb}
+.feature-card h3,.scanner-card h3{color:#1c1720}
+.feature-card p,.scanner-card p{color:#665b64}
+.feature-icon,.scanner-icon{background:#e8d9f1;color:#6940af}
+.scanners-section{background:#dfd0bc!important}
+.scanner-card:hover,.feature-card:hover{border-color:#8b6bbb}
+.intro-section,.illustration-showcase,.nexora-drag-gallery{background:#e8ddcd!important}
+.nexora-drag-gallery{background:#e8ddcd!important}
+.drag-gallery-stage{background:#d8c5b7}
+.drag-gallery-stage::before{background:#e8ddcd}
+.drag-gallery-panel .drag-panel-copy{background:#f3eadf}
+.drag-panel-copy h3{color:#1a1520}
+.drag-panel-copy p{color:#645968}
+.drag-gallery-arrow{background:#f3eadf;border-color:#aa92b6;color:#432b5b}
+.drag-gallery-arrow:hover{background:#7243ca;color:#fff}
+.drag-gallery-foot{color:#68576a}
+.nexora-cyber-lesson{background:#0c0a0d!important;color:#eadecd!important;border-top:8px solid #e8ddcd}
+.cyber-lesson-bg::after{background:linear-gradient(0deg,#0c0a0d 0%,transparent 40%,transparent 78%,#0c0a0d28)}
+.cyber-lesson-intro h2,.cyber-tips-heading h3,.cyber-tip-card h4{color:#f1e6d7}
+.cyber-lesson-kicker,.cyber-tips-overline{color:#d6b7ee}
+.cyber-lesson-intro h2 em{background:linear-gradient(110deg,#ddc1f3,#b48bdc);-webkit-background-clip:text;background-clip:text}
+.cyber-lesson-intro p,.cyber-tip-card p{color:#c9bbcc}
+.cyber-tip-deck{background:radial-gradient(circle at 80% 40%,#30203e,#141017 46%,#0c0a0d 100%)}
+.cyber-tip-arrow{background:#24182b;border-color:#81599d}
+.cyber-tip-arrow:hover{background:#7243ca}
+.cyber-lesson-cta{border-color:#8c65ac;color:#f7ecde}
+.cyber-lesson-cta:hover{background:#7243ca}
+.bottom-cta{background:#1a1420;border:1px solid #241b2c;border-radius:24px;padding:45px}
+.bottom-cta h2,.bottom-cta h2 span{color:#efe2d0}
+.bottom-cta p{color:#cbbcd0}
+.footer{background:#e8ddcd;border-color:#cdbba7}
+.footer-inner>span{color:#695b64}
+@media(max-width:760px){.site-header-wrap{background:rgba(233,221,205,.98)}.bottom-cta{padding:25px}.nexora-cyber-lesson{border-top-width:5px}}
