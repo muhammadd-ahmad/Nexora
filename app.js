@@ -65,6 +65,8 @@ async function runScan(){const msg=document.getElementById('scan-message'),conse
 function showSettings(){
  document.getElementById('api-url').value=state.apiUrl;
  document.getElementById('api-url').readOnly=LOCAL_PROXY;
+ document.getElementById('test-api').textContent=LOCAL_PROXY?'Test local connection':'Test API key';
+ document.getElementById('save-settings').textContent=LOCAL_PROXY?'Close settings':'Save connection';
  document.getElementById('api-key-wrap').hidden=LOCAL_PROXY;
  document.getElementById('api-key').value=LOCAL_PROXY?'':state.apiKey;
  document.getElementById('remember-key-wrap').hidden=LOCAL_PROXY||!LOCAL_DEMO;
@@ -84,7 +86,7 @@ async function verifyCredentials(url,key){
    cache:'no-store',signal:controller.signal
   });
   if(response.status===401)throw Error('Invalid API key (401). Use the current value from your local .env file.');
-  if(!response.ok)throw Error('Backend refused authentication test (HTTP '+response.status+').');
+  if(!response.ok){const problem=await response.json().catch(()=>({}));throw Error(typeof problem.detail==='string'?problem.detail:'Backend refused connection test (HTTP '+response.status+').');}
   return true;
  }catch(error){
   if(error.name==='AbortError')throw Error('Backend connection timed out. Check Docker and the API URL.');
