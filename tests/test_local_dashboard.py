@@ -96,6 +96,35 @@ class LocalProxyTests(unittest.TestCase):
             status, _ = self.request("GET", path)
             self.assertEqual(status, 404, path)
 
+    def test_cross_site_navigation_can_load_public_dashboard(self):
+        """Chrome clicking a dashboard link from ChatGPT must load the public HTML."""
+        conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=3)
+        conn.request("GET", "/dashboard.html", headers={
+            "Host": "localhost:5500",
+            "Sec-Fetch-Site": "cross-site",
+            "Sec-Fetch-Mode": "navigate",
+            "Sec-Fetch-Dest": "document",
+        })
+        resp = conn.getresponse()
+        body = resp.read()
+        self.assertEqual(resp.status, 200)
+        self.assertIn(b"Nexora VulnScan", body)
+        conn.close()
+
+    @patch("local_dashboard.upstream")
+    def test_cross_site_browser_cannot_read_private_api(self, upstream):
+        conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=3)
+        conn.request("GET", "/api/scans", headers={
+            "Host": "localhost:5500",
+            "Sec-Fetch-Site": "cross-site",
+            "Sec-Fetch-Mode": "navigate",
+        })
+        resp = conn.getresponse()
+        self.assertEqual(resp.status, 403)
+        resp.read()
+        conn.close()
+        upstream.assert_not_called()
+
     @patch("local_dashboard.upstream")
     def test_untrusted_host_rejected(self, upstream):
         conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=3)
