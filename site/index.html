@@ -6,6 +6,72 @@
 <section class="trust-strip"><div class="container strip-inner"><span>DESIGNED FOR MODERN SECURITY WORKFLOWS</span><div><b>DEVELOPERS</b><b>SECURITY TEAMS</b><b>UNIVERSITY LABS</b><b>IT OPERATIONS</b></div></div></section>
 <section class="illustration-showcase section container" aria-label="Nexora scanning visualization"><div class="illustration-showcase-copy"><span class="overline">DELIBERATE BY DESIGN</span><h2>Built to reveal risks.<br><span>Designed for safe assessment.</span></h2><p>Clear scan scope, real engine status, and SHA-256 evidence keep your results understandable. Nuclei's optional check uses a small, reviewed set of non-invasive HEAD requests.</p><a class="button button-primary" href="/dashboard.html">Open local workspace <span>↗</span></a></div><img src="/assets/nexora-scan.svg" width="720" height="440" loading="lazy" alt="Illustration of a protected browser with security scan signals"></section>
 <section id="platform" class="section container intro-section"><div class="section-header centered"><span class="overline">THE NEXORA PLATFORM</span><h2>See every weakness.<br><span>Understand what matters.</span></h2><p>Turn fragmented security checks into a clear workflow from discovery to evidence-backed remediation.</p></div><div class="feature-row"><article class="feature-card featured"><div class="feature-icon">▦</div><h3>A single command center</h3><p>View assets, assessments, findings and reports in a clean workspace built for security operations.</p><a href="/dashboard.html">Open workspace →</a><div class="feature-decoration"><div></div><div></div><div></div></div></article><article class="feature-card"><div class="feature-icon">◈</div><h3>Evidence, not guesses</h3><p>Keep reports, audit events, recommendations and SHA-256 integrity checks attached to each assessment.</p><span class="sub-label">VERIFIABLE RESULTS</span></article><article class="feature-card"><div class="feature-icon">⚑</div><h3>Prioritize what to fix</h3><p>Present observations with scope, severity, confidence, technical evidence and remediation guidance.</p><span class="sub-label">ACTIONABLE FINDINGS</span></article></div></section>
+
+<section class="nexora-drag-gallery" id="drag-gallery" aria-labelledby="drag-gallery-heading">
+  <div class="container drag-gallery-intro">
+    <div><span class="overline">EXPLORE THE NEXORA WORKSPACE</span>
+      <h2 id="drag-gallery-heading">Security in motion.<br><span>Explore every layer.</span></h2>
+      <p>Drag through the six focused assessment modules. Every panel tells a different part of your security story.</p></div>
+    <div class="drag-gallery-controls">
+      <span class="drag-gallery-count" data-drag-count aria-live="off">01 <span>/ 06</span></span>
+      <button type="button" class="drag-gallery-arrow" data-drag-arrow="-1" aria-label="Previous scanner panel">←</button>
+      <button type="button" class="drag-gallery-arrow" data-drag-arrow="1" aria-label="Next scanner panel">→</button>
+    </div>
+  </div>
+  <div class="drag-gallery-stage" data-drag-stage>
+    <div class="drag-gallery-viewport" data-drag-viewport tabindex="0" role="region" aria-roledescription="carousel" aria-label="Drag horizontally or use arrow keys to explore Nexora modules">
+      <div class="drag-gallery-track">
+        <article class="drag-gallery-panel drag-art-network" aria-label="1 of 6: Network Security">
+          <div class="drag-visual">
+            <div class="drag-grid"></div><div class="network-link n1"></div><div class="network-link n2"></div><div class="network-link n3"></div>
+            <span class="network-point p1"></span><span class="network-point p2"></span><span class="network-point p3"></span><span class="network-point p4"></span>
+            <span class="drag-art-label">NETWORK / 001</span>
+            <div class="network-center">⌘</div><div class="drag-visual-side">PORT · SERVICE · SURFACE</div>
+          </div>
+          <div class="drag-panel-copy"><span>01 / DISCOVER</span><h3>Know your network.</h3><p>Understand exposed services within an approved scope.</p></div>
+        </article>
+        <article class="drag-gallery-panel drag-art-web" aria-label="2 of 6: Web Application">
+          <div class="drag-visual">
+            <div class="browser-art"><div class="browser-art-top"><i></i><i></i><i></i><span>https://approved-host</span></div><div class="browser-art-body"><div class="browser-art-lock">◇</div><div class="browser-art-line long"></div><div class="browser-art-line"></div><div class="browser-art-line short"></div><div class="browser-art-pill">TLS / HEAD</div></div></div>
+            <span class="drag-art-label">WEB / 002</span>
+          </div>
+          <div class="drag-panel-copy"><span>02 / OBSERVE</span><h3>Read between headers.</h3><p>Review HTTPS and browser security signals.</p></div>
+        </article>
+        <article class="drag-gallery-panel drag-art-code" aria-label="3 of 6: Code and Dependencies">
+          <div class="drag-visual">
+            <div class="code-art"><div><b>01</b><em>const</em> assess = <strong>safe</strong>;</div><div><b>02</b>check(<em>dependencies</em>);</div><div class="code-art-highlight"><b>03</b><strong>detect</strong>(pattern);</div><div><b>04</b>return <em>evidence</em>;</div><div><b>05</b><span>// verify findings</span></div></div>
+            <span class="drag-art-label">CODE / 003</span><span class="code-art-orbit">⌘</span>
+          </div>
+          <div class="drag-panel-copy"><span>03 / ANALYZE</span><h3>Spot risks in code.</h3><p>Find insecure patterns and dependency concerns.</p></div>
+        </article>
+        <article class="drag-gallery-panel drag-art-container" aria-label="4 of 6: Container Security">
+          <div class="drag-visual">
+            <div class="container-art"><div class="container-layer layer-1"><span>IMAGE</span><b>01</b></div><div class="container-layer layer-2"><span>CONFIG</span><b>02</b></div><div class="container-layer layer-3"><span>RUNTIME</span><b>03</b></div></div>
+            <span class="drag-art-label">CONTAINER / 004</span><span class="container-art-marker">▣</span>
+          </div>
+          <div class="drag-panel-copy"><span>04 / INSPECT</span><h3>Look through layers.</h3><p>Review Dockerfiles and authorized container images.</p></div>
+        </article>
+        <article class="drag-gallery-panel drag-art-cloud" aria-label="5 of 6: Cloud and Infrastructure as Code">
+          <div class="drag-visual">
+            <div class="cloud-art"><div class="cloud-art-core">☁</div><div class="cloud-art-orbit orbit-a">POLICY</div><div class="cloud-art-orbit orbit-b">IAM</div><div class="cloud-art-orbit orbit-c">IaC</div><div class="cloud-art-ring"></div></div>
+            <span class="drag-art-label">CLOUD / 005</span>
+          </div>
+          <div class="drag-panel-copy"><span>05 / VERIFY</span><h3>Secure the structure.</h3><p>Examine infrastructure-as-code and configuration risks.</p></div>
+        </article>
+        <article class="drag-gallery-panel drag-art-nuclei" aria-label="6 of 6: Nuclei Safe Web">
+          <div class="drag-visual">
+            <div class="nuclei-art"><div class="nuclei-art-ring r1"></div><div class="nuclei-art-ring r2"></div><div class="nuclei-art-ring r3"></div><div class="nuclei-art-sweep"></div><span class="nuclei-art-point n-a"></span><span class="nuclei-art-point n-b"></span><strong>◈</strong></div>
+            <span class="drag-art-label">NUCLEI / 006</span><div class="drag-visual-side">REVIEWED · APPROVED · SAFE</div>
+          </div>
+          <div class="drag-panel-copy"><span>06 / VALIDATE</span><h3>Focused web checks.</h3><p>Reviewed header templates for expressly approved hosts.</p></div>
+        </article>
+      </div>
+    </div>
+    <div class="drag-gallery-cursor" data-drag-cursor aria-hidden="true"><span>DRAG</span></div>
+  </div>
+  <div class="container drag-gallery-foot"><span>← DRAG TO EXPLORE →</span><span>Mouse, touch, or keyboard arrows</span></div>
+</section>
+
 <section id="scanners" class="scanners-section"><div class="container"><div class="section-header split"><div><span class="overline">SECURITY COVERAGE</span><h2>Six scanners.<br><span>One mission.</span></h2></div><p>Built as a modular platform so each assessment category has its own engine, evidence and authorization requirements.</p></div><div class="scanner-grid"><article class="scanner-card"><span class="scanner-icon violet">⌘</span><div class="scanner-top"><span>01 / NETWORK</span><span class="status ready">Integrated</span></div><h3>Network security</h3><p>Discover exposed TCP services and review bounded service fingerprints on authorized hosts.</p><div class="scanner-tools">Nmap <span>•</span> Service discovery</div></article><article class="scanner-card"><span class="scanner-icon lavender">◎</span><div class="scanner-top"><span>02 / APPLICATIONS</span><span class="status planned">Roadmap</span></div><h3>Web application</h3><p>Evaluate HTTP security posture and extend toward approved passive DAST workflows.</p><div class="scanner-tools">OWASP ZAP <span>•</span> Nikto</div></article><article class="scanner-card"><span class="scanner-icon teal">〈/〉</span><div class="scanner-top"><span>03 / CODE</span><span class="status planned">Roadmap</span></div><h3>Code & dependencies</h3><p>Analyze authorized repositories for insecure patterns and vulnerable package versions.</p><div class="scanner-tools">Semgrep <span>•</span> OSV</div></article><article class="scanner-card"><span class="scanner-icon amber">▣</span><div class="scanner-top"><span>04 / CONTAINERS</span><span class="status planned">Roadmap</span></div><h3>Container images</h3><p>Inspect image dependencies, operating-system packages and configuration issues.</p><div class="scanner-tools">Trivy <span>•</span> Grype</div></article><article class="scanner-card"><span class="scanner-icon blue">☁</span><div class="scanner-top"><span>05 / CLOUD</span><span class="status planned">Roadmap</span></div><h3>Cloud & infrastructure</h3><p>Assess infrastructure-as-code and authorized cloud configurations with read-only access.</p><div class="scanner-tools">Checkov <span>•</span> Prowler</div></article><article class="scanner-card"><span class="scanner-icon violet">◈</span><div class="scanner-top"><span>06 / NUCLEI</span><span class="status planned">Opt-in</span></div><h3>Nuclei Safe Web</h3><p>Reviewed, rate-limited HEAD templates on explicitly approved HTTPS hosts. No exploitation or crawling.</p><div class="scanner-tools">Nuclei <span>•</span> Safe header checks</div></article></div></div></section>
 <section id="workflow" class="section container workflow-section"><div class="section-header centered"><span class="overline">HOW IT WORKS</span><h2>A clear path from<br><span>scan to solution.</span></h2><p>Designed to support professional assessment practices, with defined authorization and traceable findings.</p></div><div class="steps"><div class="step"><div class="step-num">01</div><div class="step-icon">⌕</div><h3>Register your scope</h3><p>Choose assets you control or have explicit authorization to assess, with defined limits.</p></div><div class="step-connector"></div><div class="step"><div class="step-num">02</div><div class="step-icon">◇</div><h3>Run an assessment</h3><p>Choose an available scanner and collect bounded, reproducible observations.</p></div><div class="step-connector"></div><div class="step"><div class="step-num">03</div><div class="step-icon">▤</div><h3>Review & remediate</h3><p>Investigate findings, export evidence and document recommendations.</p></div></div></section>
 <section id="security" class="security-section"><div class="container security-inner"><div><span class="overline on-dark">BUILT WITH RESPONSIBILITY</span><h2>Powerful scanning.<br>Controlled by design.</h2><p>Nexora is intended for authorized assessments. Testing real universities, cloud services or Cloudflare-protected properties requires explicit scope and permission from the asset owner.</p><div class="security-list"><span>✓ Defined target allowlists</span><span>✓ Evidence integrity checks</span><span>✓ No WAF bypass functions</span></div><a href="/dashboard.html" class="button button-white">Explore the workspace ↗</a></div><div class="security-card"><div class="security-card-head"><span>⬡</span> ASSESSMENT PRINCIPLES <span class="lock">♧</span></div><div class="security-card-line"><span>Asset ownership</span><b>Required</b></div><div class="security-card-line"><span>Testing scope</span><b>Explicit</b></div><div class="security-card-line"><span>Evidence log</span><b>Hash-chained</b></div><div class="security-card-line"><span>Lab exploitation</span><b>Isolated</b></div><div class="security-card-note">This is a development-stage platform. Production scanning requires identity, verification and isolated job infrastructure.</div></div></div></section>
