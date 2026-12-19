@@ -72,10 +72,17 @@ The command launches the official ZAP baseline Docker image with a short spider/
 
 For a publicly reachable **full engine** backend, deploy `backend/Dockerfile.engines` on a suitably sized isolated worker/VPS, protect access, enforce rate limits and persistent report storage, then connect the frontend to its HTTPS URL. Do not put a shared scanner API key into the public JavaScript.
 
+## Local demo convenience and DNS-only preview
+
+On the private HTTP localhost dashboard, Settings now offers **Remember API key on this private computer** (opt-in via checkbox) and **Forget saved key**. The key is saved in browser localStorage for that origin, which keeps it through refreshes and browser restarts but can be read by scripts running on that origin. **Do not use this option on shared computers; it is disabled on deployed/public frontends.** The **Test API key** button now verifies the real private GET /scans endpoint, rather than only checking the public /health endpoint.
+
+The **Preview public DNS (no scan)** action can display public IPv4 addresses for any valid public domain without running HTTP requests or Nmap. This is a preview, not authorization. Full HTTP/TLS and Nmap checks still require the hostname and **every resolved public IPv4** to be on the server allowlist and permission from the relevant asset/infrastructure owner. No automatic authorization of arbitrary third-party websites is provided.
+
 ## API contract
 
 - `GET /health`: `api_ready`, `network_scope_configured`, `engines` flags.
-- `POST /scans` with `{"action":"resolve","target":"https://authorized-lab.example"}`: DNS preview, requires bearer key.
+- `POST /scans` with `{"action":"dns_preview","target":"https://example.com"}`: public DNS-only preview (no HTTP/Nmap), requires bearer key.
+- `POST /scans` with `{"action":"resolve","target":"https://authorized-lab.example"}`: approved-domain DNS and scope check, requires bearer key.
 - `POST /scans` with `{"module":"network"|"web","target":"approved-hostname-or-ip","consent":true}`: authorized network/web scan.
 - `POST /scans` with `{"module":"code"|"container"|"cloud","filename":"main.py","content":"...","consent":true}`: bounded static scan with optional CLI.
 - `POST /scans` with `{"module":"container","image_ref":"docker.io/library/alpine:3.20","consent":true}`: **only** when full engines are enabled **and** the exact reference is in `ALLOWED_IMAGE_REFERENCES`; runs actual Trivy image package vulnerability assessment.
