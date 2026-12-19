@@ -1,24 +1,25 @@
+# Lightweight deployment: real Nmap and bounded HTTP/TLS plus fallback static heuristics.
+# Use Dockerfile.engines for actual Semgrep/Trivy/Checkov CLI integration.
 FROM python:3.12-slim
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
-    PORT=10000
+    PORT=10000 \
+    DATA_DIR=/tmp/nexora-data \
+    ENABLE_REAL_ENGINES=0
 
 WORKDIR /app
-
-RUN apt-get update && \
-    apt-get install -y --no-install-recommends nmap && \
+RUN apt-get update && apt-get install -y --no-install-recommends nmap ca-certificates && \
     rm -rf /var/lib/apt/lists/*
 
-COPY requirements.txt .
-RUN pip install --no-cache-dir -r requirements.txt
-
-COPY main.py .
+COPY backend/requirements.txt /app/requirements.txt
+RUN pip install --no-cache-dir -r /app/requirements.txt
+COPY backend /app/backend
 
 RUN useradd --create-home --uid 10001 scanner && \
     mkdir -p /tmp/nexora-data && \
     chown -R scanner:scanner /app /tmp/nexora-data
 
 USER scanner
-
-CMD ["sh", "-c", "uvicorn main:app --host 0.0.0.0 --port ${PORT:-10000}"]
+EXPOSE 10000
+CMD ["sh", "-c", "uvicorn backend.main:app --host 0.0.0.0 --port ${PORT:-10000}"]

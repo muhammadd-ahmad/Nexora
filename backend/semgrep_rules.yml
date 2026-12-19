@@ -1,0 +1,21 @@
+rules:
+  - id: nexora.python.eval
+    languages: [python]
+    severity: WARNING
+    message: Review the use of eval on potentially untrusted text.
+    pattern: eval(...)
+  - id: nexora.python.exec
+    languages: [python]
+    severity: WARNING
+    message: Review dynamic execution of Python source.
+    pattern: exec(...)
+  - id: nexora.javascript.eval
+    languages: [javascript, typescript]
+    severity: WARNING
+    message: Review dynamic execution of JavaScript code.
+    pattern: eval(...)
+  - id: nexora.python.shell
+    languages: [python]
+    severity: WARNING
+    message: Review shell commands with dynamically constructed arguments.
+    pattern: os.system(...)

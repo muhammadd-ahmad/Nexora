@@ -4,7 +4,7 @@ services:
     runtime: docker
     plan: free
     dockerfilePath: ./backend/Dockerfile
-    dockerContext: ./backend
+    dockerContext: .
     healthCheckPath: /health
     envVars:
       - key: FRONTEND_ORIGINS
@@ -13,5 +13,7 @@ services:
         generateValue: true
       - key: ALLOWED_TARGETS
         sync: false
+      - key: ENABLE_REAL_ENGINES
+        value: "0"
       - key: DATA_DIR
         value: /tmp/nexora-data

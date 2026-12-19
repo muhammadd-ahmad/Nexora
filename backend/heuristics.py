@@ -1,6 +1,10 @@
+"""Nexora's existing five-module safe, bounded heuristic scanners.
+
+Moved from the old Vercel api/scans.py into the unified FastAPI backend.
+This module does not expose HTTP handlers.
+"""
 import hashlib, hmac, http.client, ipaddress, json, os, re, socket, ssl, threading, time, urllib.error, urllib.request, uuid
 from datetime import datetime, timezone
-from http.server import BaseHTTPRequestHandler
 from urllib.parse import urlsplit
 
 PORTS = (21, 22, 25, 53, 80, 110, 143, 443, 445, 3306, 5432, 6379, 8080, 8443)
@@ -831,108 +835,3 @@ def analyze(data):
             findings = cloud_scan(text, filename)
             detail = "Context-limited Terraform/JSON/YAML rules with line, resource and recommendation; no cloud account access."
     return module, label, services, findings, detail, events, network_info
-
-class handler(BaseHTTPRequestHandler):
-    def out(self, status, data):
-        body = json.dumps(data, separators=(",", ":"), ensure_ascii=False).encode()
-        self.send_response(status)
-        self.send_header("Content-Type", "application/json")
-        self.send_header("Cache-Control", "no-store")
-        self.send_header("Content-Length", str(len(body)))
-        self.end_headers()
-        self.wfile.write(body)
-    def auth(self):
-        key = os.getenv("SCAN_API_KEY", "")
-        if not key:
-            self.out(503, {"detail":"API key is not configured."})
-            return False
-        if not hmac.compare_digest(self.headers.get("Authorization", ""), "Bearer " + key):
-            self.out(401, {"detail":"Invalid API key."})
-            return False
-        return True
-    def do_GET(self):
-        if not self.auth():
-            return
-        path = re.sub(r"^/api", "", urlsplit(self.path).path)
-        if path in ("/scans", "/scans/"):
-            result = [{"id":r["id"],"target":r["target"],"created_at":r["created_at"],"status":r["status"],
-                       "findings":len(r["findings"]),"integrity_verified":r["integrity_verified"],"module":r["module"]}
-                      for r in sorted(REPORTS.values(), key=lambda r:r["created_at"], reverse=True)[:30]]
-            self.out(200, result)
-            return
-        match = re.fullmatch(r"/scans/([0-9a-fA-F-]{36})/?", path)
-        if match and match.group(1) in REPORTS:
-            self.out(200, REPORTS[match.group(1)])
-        else:
-            self.out(404, {"detail":"Report expired or unavailable."})
-    def do_POST(self):
-        global LAST_NETWORK_SCAN
-        if not self.auth():
-            return
-        if re.sub(r"^/api", "", urlsplit(self.path).path).rstrip("/") != "/scans":
-            self.out(404, {"detail":"Route not found."})
-            return
-        try:
-            length = int(self.headers.get("Content-Length", "0"))
-            if length < 1 or length > 32768:
-                raise ValueError("Request must contain no more than 32 KB.")
-            data = json.loads(self.rfile.read(length))
-            if not isinstance(data, dict):
-                raise ValueError("Expected a JSON object.")
-            if data.get("action") == "resolve":
-                # Authenticated DNS-only preview. No TCP probes occur on this path.
-                self.out(200, network_target_info(data.get("target", "")))
-                return
-            if data.get("consent") is not True:
-                raise ValueError("Confirm that you are authorized to scan this target or content.")
-            module = data.get("module", "network")
-            if module == "network":
-                network_target_info(data.get("target", ""), require_ip_scope=True)
-            elif module == "web":
-                scoped_web_target(data.get("target", ""))
-            if module in ("network", "web"):
-                with LOCK:
-                    current = time.monotonic()
-                    if current - LAST_NETWORK_SCAN < 10:
-                        raise TimeoutError("Wait 10 seconds between network scans.")
-                    LAST_NETWORK_SCAN = current
-        except PermissionError as exc:
-            self.out(403, {"detail":str(exc)})
-            return
-        except RuntimeError as exc:
-            self.out(503, {"detail":str(exc)})
-            return
-        except TimeoutError as exc:
-            self.out(429, {"detail":str(exc)})
-            return
-        except (ValueError, TypeError, AttributeError, json.JSONDecodeError) as exc:
-            self.out(400, {"detail":str(exc) or "Invalid request."})
-            return
-        try:
-            module, label, services, findings, scope, events, network_info = analyze(data)
-        except PermissionError as exc:
-            self.out(403, {"detail":str(exc)})
-            return
-        except RuntimeError as exc:
-            self.out(503, {"detail":str(exc)})
-            return
-        except (ValueError, TypeError, AttributeError) as exc:
-            self.out(400, {"detail":str(exc) or "Invalid request."})
-            return
-        report = {"id":str(uuid.uuid4()),"module":module,"module_label":MODULES[module],"target":label,
-                  "scope":scope,"created_at":now(),"status":"completed","services":services,"findings":findings,"events":events, **network_info}
-        previous = "0" * 64
-        for event in report["events"]:
-            event.setdefault("timestamp", now())
-            event["previous_sha256"] = previous
-            event["entry_sha256"] = sha(event)
-            previous = event["entry_sha256"]
-        event = {"timestamp":now(),"event":module + ".completed","details":scope,"previous_sha256":previous}
-        event["entry_sha256"] = sha(event)
-        report["events"].append(event)
-        report["sha256"] = sha(report)
-        report["integrity_verified"] = report["sha256"] == sha({k:v for k,v in report.items() if k not in ("sha256","integrity_verified")})
-        REPORTS[report["id"]] = report
-        self.out(200, report)
-    def log_message(self, *_args):
-        return

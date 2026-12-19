@@ -1,0 +1,29 @@
+# Self-hosted/localhost version with real CLI engines.
+# Create a local .env outside Git; never commit SCAN_API_KEY.
+services:
+  nexora-api:
+    build:
+      context: .
+      dockerfile: backend/Dockerfile.engines
+    ports:
+      - "127.0.0.1:8000:10000"
+    environment:
+      PORT: "10000"
+      ENABLE_REAL_ENGINES: "1"
+      SCAN_API_KEY: "${SCAN_API_KEY:?Set SCAN_API_KEY in your local .env}"
+      ALLOWED_TARGETS: "${ALLOWED_TARGETS:-}"
+      ALLOWED_IMAGE_REFERENCES: "${ALLOWED_IMAGE_REFERENCES:-}"
+      FRONTEND_ORIGINS: "${FRONTEND_ORIGINS:-http://localhost:5500}"
+      DATA_DIR: "/tmp/nexora-data"
+      TRIVY_CACHE_DIR: "/tmp/trivy-cache"
+    read_only: true
+    tmpfs:
+      - /tmp:rw,nosuid,nodev,size=512m
+    pids_limit: 128
+    mem_limit: 3g
+    cpus: 2.0
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    restart: unless-stopped
