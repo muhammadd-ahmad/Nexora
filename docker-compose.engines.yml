@@ -18,6 +18,10 @@ services:
       FRONTEND_ORIGINS: "${FRONTEND_ORIGINS:-http://localhost:5500}"
       DATA_DIR: "/tmp/nexora-data"
       TRIVY_CACHE_DIR: "/tmp/trivy-cache"
+      # Writable temporary home for Nuclei CLI config on a read-only rootfs.
+      HOME: "/tmp"
+      XDG_CONFIG_HOME: "/tmp/nexora-config"
+      XDG_CACHE_HOME: "/tmp/nexora-cache"
     read_only: true
     tmpfs:
       - /tmp:rw,nosuid,nodev,size=512m
