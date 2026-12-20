@@ -41,6 +41,21 @@ MIMES = {
 }
 ALLOWED_HOSTS = {"127.0.0.1:5500", "localhost:5500"}
 ALLOWED_ORIGINS = {"http://127.0.0.1:5500", "http://localhost:5500"}
+LIVE_TUNNEL_FILE = ROOT / ".nexora-live-host"
+LIVE_HOST_PATTERN = re.compile(r"[a-z0-9-]{1,63}\\.trycloudflare\\.com")
+
+
+def current_live_host():
+    """Permit exactly the temporary HTTPS tunnel created by the local launcher.
+
+    Remote access is optional. No arbitrary Host or Origin values are trusted.
+    Stopping the tunnel script deletes the host authorization file.
+    """
+    try:
+        host = LIVE_TUNNEL_FILE.read_text(encoding="utf-8").strip().lower()
+    except OSError:
+        return None
+    return host if LIVE_HOST_PATTERN.fullmatch(host) else None
 
 
 def read_api_key():
@@ -96,12 +111,16 @@ class LocalDashboardHandler(BaseHTTPRequestHandler):
 
     def _trusted_browser(self, require_origin=False, public_asset=False):
         # Local Host prevents DNS-rebinding attacks, even for static resources.
-        if self.headers.get("Host", "").lower() not in ALLOWED_HOSTS:
+        host = self.headers.get("Host", "").lower()
+        remote_host = current_live_host()
+        allowed_hosts = ALLOWED_HOSTS | ({remote_host} if remote_host else set())
+        if host not in allowed_hosts:
             return False
         origin = self.headers.get("Origin")
-        if origin is not None and origin not in ALLOWED_ORIGINS:
+        allowed_origins = ALLOWED_ORIGINS | ({"https://" + remote_host} if remote_host else set())
+        if origin is not None and origin not in allowed_origins:
             return False
-        if require_origin and origin not in ALLOWED_ORIGINS:
+        if require_origin and origin not in allowed_origins:
             return False
         fetch_site = self.headers.get("Sec-Fetch-Site")
         # Chrome labels a user clicking a link from an external site as
@@ -163,6 +182,11 @@ class LocalDashboardHandler(BaseHTTPRequestHandler):
         except OSError:
             self._json(404, {"detail": "Public UI file missing."})
             return
+        if path == "/dashboard.html":
+            # Serve the same-origin private proxy under the protected tunnel;
+            # never embed SCAN_API_KEY in the HTML or browser.
+            payload = payload.replace(b'<script src="app.js"></script>',
+                         b'<script>window.NEXORA_REMOTE_GATEWAY=true;</script><script src="app.js"></script>')
         self._send(200, payload, MIMES.get(file_path.suffix, "application/octet-stream"))
 
     def do_POST(self):
