@@ -4,13 +4,21 @@ from xml.etree import ElementTree as ET
 from fastapi import FastAPI, HTTPException, Header
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
-from backend import heuristics, engines, nuclei_engine
+from backend import heuristics, engines, nuclei_engine, target_manager
 
 app = FastAPI(title='Nexora VulnScan API', version='0.1.0')
-app.add_middleware(CORSMiddleware, allow_origins=[x.strip() for x in os.getenv('FRONTEND_ORIGINS','http://localhost:3000').split(',') if x.strip()], allow_methods=['GET','POST'], allow_headers=['Authorization','Content-Type'])
+app.add_middleware(CORSMiddleware, allow_origins=[x.strip() for x in os.getenv('FRONTEND_ORIGINS','http://localhost:3000').split(',') if x.strip()], allow_methods=['GET','POST','DELETE'], allow_headers=['Authorization','Content-Type'])
 DATA = pathlib.Path(os.getenv('DATA_DIR', './data')); DATA.mkdir(parents=True, exist_ok=True)
 LOCK = threading.Lock()
 PORTS = '21,22,25,53,80,110,143,443,445,3306,5432,6379,8080,8443'
+
+class TargetRegistration(BaseModel):
+    hostname: str
+
+
+class TargetVerification(BaseModel):
+    hostname: str
+
 
 class ScanRequest(BaseModel):
     target: str = ""
@@ -80,7 +88,7 @@ def dns_preview(value):
             raise HTTPException(403, "DNS did not return a valid public IPv4 set.")
     allow = {v.strip().lower().rstrip(".") for v in
              os.getenv("ALLOWED_TARGETS", "").split(",") if v.strip()}
-    approved = host in allow and all(item in allow for item in addresses)
+    approved = (host in allow and all(item in allow for item in addresses)) or target_manager.verified_host(host)
     return {
         "hostname": host,
         "resolved_ips": addresses,
@@ -103,7 +111,7 @@ def allowed_target(value):
     if value not in allow: raise HTTPException(403,'This target is not on the server-side authorized allowlist')
     return value
 
-def resolve_network_target(value, require_ip_scope=False):
+def resolve_network_target(value, require_ip_scope=False, allow_verified_web=False):
     """Normalize an approved domain/URL and pin scans to explicitly approved IPv4."""
     raw = str(value or '').strip()
     if not raw or len(raw) > 2048:
@@ -141,10 +149,11 @@ def resolve_network_target(value, require_ip_scope=False):
     if len(host) > 253 or not re.fullmatch(label + r'(?:\.' + label + r')+', host) or re.fullmatch(r'[0-9.]+', host):
         raise HTTPException(400, 'Invalid public hostname.')
     allow = {a.strip().lower().rstrip('.') for a in os.getenv('ALLOWED_TARGETS', '').split(',') if a.strip()}
-    if not allow:
-        raise HTTPException(503, 'Server scan scope is not configured.')
-    if host not in allow:
-        raise HTTPException(403, 'Hostname is not allowlisted.')
+    verified = target_manager.verified_host(host) if allow_verified_web else False
+    if not verified and not allow:
+        raise HTTPException(503, 'Server scan scope is not configured. Use Target Manager for approved web checks.')
+    if not verified and host not in allow:
+        raise HTTPException(403, 'Hostname is not approved. Register and verify it in Authorized Target Manager.')
     try:
         answers = socket.getaddrinfo(host, None, socket.AF_INET, socket.SOCK_STREAM)
     except OSError as exc:
@@ -154,12 +163,16 @@ def resolve_network_target(value, require_ip_scope=False):
         raise HTTPException(400, 'Invalid number of DNS IPv4 answers.')
     if any(not ipaddress.ip_address(ip).is_global for ip in addresses):
         raise HTTPException(403, 'Hostname resolved to a non-public IPv4.')
-    authorized = all(ip in allow for ip in addresses)
-    if require_ip_scope and not authorized:
+    authorized = (host in allow and all(ip in allow for ip in addresses))
+    managed_web = verified and not authorized
+    if require_ip_scope and not (authorized or managed_web):
         raise HTTPException(403, 'Every resolved IPv4 must be separately authorized and allowlisted; do not scan third-party/CDN infrastructure.')
     return {'hostname': host, 'resolved_ips': addresses,
-            'scan_ip': addresses[0] if authorized else None, 'authorized': authorized,
-            'reason': 'Domain and all IPv4s approved.' if authorized else 'DNS resolved; scanning blocked until every IPv4 is explicitly approved.'}
+            'scan_ip': addresses[0] if (authorized or managed_web) else None,
+            'authorized': authorized or managed_web, 'managed_web': managed_web,
+            'reason': ('Verified domain ownership: bounded HTTP/TLS HEAD checks allowed; infrastructure Nmap still requires explicit IP permission.'
+                       if managed_web else 'Domain and all IPv4s approved.' if authorized
+                       else 'DNS resolved; scanning blocked until every IPv4 is explicitly approved.')}
 
 def save_report(report):
     body={k:v for k,v in report.items() if k!='sha256'}
@@ -246,6 +259,31 @@ def service_exposure_findings(services):
         })
     return findings
 
+@app.get('/targets')
+def get_targets(authorization: str | None = Header(default=None)):
+    api_auth(authorization)
+    return {'targets': target_manager.list_targets(),
+            'policy': 'DNS TXT proof permits bounded Web HEAD/TLS checks. Nmap and Nuclei require separate infrastructure/host approvals.'}
+
+
+@app.post('/targets')
+def add_target(req: TargetRegistration, authorization: str | None = Header(default=None)):
+    api_auth(authorization)
+    return target_manager.create(req.hostname)
+
+
+@app.post('/targets/verify')
+def verify_target(req: TargetVerification, authorization: str | None = Header(default=None)):
+    api_auth(authorization)
+    return target_manager.verify(req.hostname)
+
+
+@app.delete('/targets/{hostname}')
+def remove_target(hostname: str, authorization: str | None = Header(default=None)):
+    api_auth(authorization)
+    return target_manager.delete(hostname)
+
+
 @app.get('/health')
 def health():
     engine_on = os.getenv('ENABLE_REAL_ENGINES', '0') == '1'
@@ -253,6 +291,7 @@ def health():
         'status': 'ok' if os.getenv('SCAN_API_KEY') else 'setup_required',
         'api_ready': bool(os.getenv('SCAN_API_KEY')),
         'network_scope_configured': bool(os.getenv('ALLOWED_TARGETS', '').strip()),
+        'authorized_target_manager': True,
         'engines': {
             'nmap': bool(shutil.which('nmap')),
             'semgrep': engine_on and bool(shutil.which('semgrep')),
@@ -312,7 +351,8 @@ def scan(req: ScanRequest, authorization: str | None = Header(default=None)):
     is_image = req.module == 'container' and bool(req.image_ref.strip())
     if req.module in ('network', 'web', 'nuclei'):
         # Resolve and authorize *before* opening any external connection.
-        scope = resolve_network_target(req.target, require_ip_scope=True)
+        scope = resolve_network_target(req.target, require_ip_scope=True,
+                                       allow_verified_web=req.module == 'web')
     elif is_image:
         if req.content.strip():
             raise HTTPException(400, 'Choose either an image reference or Dockerfile text, not both.')
