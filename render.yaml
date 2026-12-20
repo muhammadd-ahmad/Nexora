@@ -1,19 +1,47 @@
+# PROPOSED FULL-ENGINE BACKEND — PAID 4GB PLAN, NOT ACTIVATED AUTOMATICALLY.
+# Render free 512MB runtime cannot reliably run Nmap, Semgrep, Checkov, Trivy and Nuclei.
 services:
   - type: web
-    name: nexora-vulnscan-api
+    name: nexora-owner-scanner
     runtime: docker
-    plan: free
-    dockerfilePath: ./backend/Dockerfile
+    repo: https://github.com/muhammadd-ahmad/Nexora
+    branch: main
+    plan: 2c-4g
+    region: singapore
+    dockerfilePath: ./backend/Dockerfile.engines
     dockerContext: .
+    autoDeployTrigger: 'off'
     healthCheckPath: /health
+    disk:
+      name: nexora-targets-reports
+      mountPath: /var/data
+      sizeGB: 1
     envVars:
-      - key: FRONTEND_ORIGINS
-        sync: false
       - key: SCAN_API_KEY
         generateValue: true
-      - key: ALLOWED_TARGETS
-        sync: false
-      - key: ENABLE_REAL_ENGINES
-        value: "0"
+      - key: PORT
+        value: '10000'
       - key: DATA_DIR
-        value: /tmp/nexora-data
+        value: /var/data
+      - key: ENABLE_REAL_ENGINES
+        value: '1'
+      - key: PUBLIC_SCANNER_MODE
+        value: '1'
+      - key: NUCLEI_ENABLED
+        value: '0'
+      - key: NUCLEI_ALLOWED_HOSTS
+        value: ''
+      - key: ALLOWED_TARGETS
+        value: ''
+      - key: ALLOWED_IMAGE_REFERENCES
+        value: ''
+      - key: FRONTEND_ORIGINS
+        value: https://nexora-vulnscan-sigma.vercel.app
+      - key: TRIVY_CACHE_DIR
+        value: /tmp/trivy-cache
+      - key: HOME
+        value: /tmp
+      - key: XDG_CONFIG_HOME
+        value: /tmp/nexora-config
+      - key: XDG_CACHE_HOME
+        value: /tmp/nexora-cache
