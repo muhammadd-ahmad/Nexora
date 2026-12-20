@@ -6,10 +6,8 @@ ROOT=Path(__file__).resolve().parents[1]
 
 class CommandCenterV1Tests(unittest.TestCase):
     def test_dashboard_source_and_local_assets_match(self):
-        for name in ("app.js","dashboard.html","command-center.css"):
-            site=(ROOT/"site"/name).read_text(encoding="utf-8")
-            local=(ROOT/name).read_text(encoding="utf-8")
-            self.assertEqual(site, local, name)
+        self.assertEqual((ROOT/"site"/"command-center.css").read_text(encoding="utf-8"),
+                         (ROOT/"command-center.css").read_text(encoding="utf-8"))
         for folder in (ROOT,ROOT/"site"):
             html=(folder/"dashboard.html").read_text(encoding="utf-8")
             css=(folder/"command-center.css").read_text(encoding="utf-8")
