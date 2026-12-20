@@ -22,6 +22,8 @@ services:
       HOME: "/tmp"
       XDG_CONFIG_HOME: "/tmp/nexora-config"
       XDG_CACHE_HOME: "/tmp/nexora-cache"
+    volumes:
+      - nexora-data:/tmp/nexora-data
     read_only: true
     tmpfs:
       - /tmp:rw,nosuid,nodev,size=512m
@@ -33,3 +35,6 @@ services:
     cap_drop:
       - ALL
     restart: unless-stopped
+
+volumes:
+  nexora-data:
