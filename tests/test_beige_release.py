@@ -26,7 +26,7 @@ class BeigeReleaseTests(unittest.TestCase):
         self.assertIn("Public DNS",app)
         self.assertIn("HOSTED_PUBLIC",app)
         self.assertIn("if(HOSTED_PUBLIC){const report=DEMO_REPORTS.find",app)
-        self.assertIn("if(HOSTED_PUBLIC){alert(",app)
+        self.assertIn("if(!LOCAL_DEMO&&HOSTED_PUBLIC)",app)
         self.assertIn("if(HOSTED_PUBLIC){for(const module of Object.values(MODULES))module.state='Local backend';}",app)
         self.assertIn("if(HOSTED_PUBLIC){msg.textContent=",app)
 
