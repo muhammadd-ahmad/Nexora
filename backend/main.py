@@ -356,8 +356,10 @@ def scan(req: ScanRequest, authorization: str | None = Header(default=None)):
     is_image = req.module == 'container' and bool(req.image_ref.strip())
     if req.module in ('network', 'web', 'nuclei'):
         # Resolve and authorize *before* opening any external connection.
-        scope = resolve_network_target(req.target, require_ip_scope=True,
-                                       allow_verified_web=req.module == 'web')
+        if req.module == 'web':
+            scope = resolve_network_target(req.target, require_ip_scope=True, allow_verified_web=True)
+        else:
+            scope = resolve_network_target(req.target, require_ip_scope=True)
     elif is_image:
         if req.content.strip():
             raise HTTPException(400, 'Choose either an image reference or Dockerfile text, not both.')
