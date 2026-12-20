@@ -1,4 +1,4 @@
-import os, json, hashlib, hmac, subprocess, uuid, ipaddress, datetime, pathlib, threading, socket, re, shutil
+import os, json, hashlib, hmac, subprocess, uuid, ipaddress, datetime, pathlib, threading, socket, re, shutil, time
 from urllib.parse import urlsplit
 from xml.etree import ElementTree as ET
 from fastapi import FastAPI, HTTPException, Header
@@ -10,6 +10,7 @@ app = FastAPI(title='Nexora VulnScan API', version='0.1.0')
 app.add_middleware(CORSMiddleware, allow_origins=[x.strip() for x in os.getenv('FRONTEND_ORIGINS','http://localhost:3000').split(',') if x.strip()], allow_methods=['GET','POST','DELETE'], allow_headers=['Authorization','Content-Type'])
 DATA = pathlib.Path(os.getenv('DATA_DIR', './data')); DATA.mkdir(parents=True, exist_ok=True)
 LOCK = threading.Lock()
+SCAN_TIMES = []  # Admin-only self-hosted public deployment rate limit, one process.
 PORTS = '21,22,25,53,80,110,143,443,445,3306,5432,6379,8080,8443'
 
 class TargetRegistration(BaseModel):
@@ -378,6 +379,12 @@ def scan(req: ScanRequest, authorization: str | None = Header(default=None)):
     # Serialize engine processes in this small demonstration service.
     # Production workloads should move to a rate-limited background job queue.
     with LOCK:
+        if os.getenv("PUBLIC_SCANNER_MODE") == "1":
+            moment = time.monotonic()
+            SCAN_TIMES[:] = [t for t in SCAN_TIMES if moment - t < 3600]
+            if len(SCAN_TIMES) >= 20:
+                raise HTTPException(429, "Owner scanner limit reached (20 assessments/hour).")
+            SCAN_TIMES.append(moment)
         report = {
             'id': str(uuid.uuid4()),
             'module': req.module,
