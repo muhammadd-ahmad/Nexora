@@ -88,13 +88,18 @@ def dns_preview(value):
             raise HTTPException(403, "DNS did not return a valid public IPv4 set.")
     allow = {v.strip().lower().rstrip(".") for v in
              os.getenv("ALLOWED_TARGETS", "").split(",") if v.strip()}
-    approved = (host in allow and all(item in allow for item in addresses)) or target_manager.verified_host(host)
+    infrastructure_approved = host in allow and all(item in allow for item in addresses)
+    web_approved = False if ip is not None else target_manager.verified_host(host)
+    approved = infrastructure_approved or web_approved
     return {
         "hostname": host,
         "resolved_ips": addresses,
         "scan_ip": addresses[0] if approved else None,
         "authorized": approved,
-        "reason": ("DNS preview complete. Server-approved scope found; scans still require permission."
+        "network_authorized": infrastructure_approved,
+        "web_authorized": approved,
+        "reason": ("Verified DNS ownership; bounded Web HEAD/TLS checks authorized. Nmap/Nuclei require separate host/IP approval." if web_approved and not infrastructure_approved else
+                   "DNS preview complete. Server-approved scope found; scans still require permission."
                    if approved else
                    "DNS preview only. No scanning performed. An authorized server scope is needed for HTTP/Nmap checks."),
     }
