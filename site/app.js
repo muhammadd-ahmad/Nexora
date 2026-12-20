@@ -12,7 +12,7 @@ const LOCAL_PROXY=LOCAL_DEMO&&location.port==='5500';
 if(LOCAL_PROXY)localStorage.removeItem('nexora_local_api_key');
 const savedLocalKey=LOCAL_DEMO&&!LOCAL_PROXY?(localStorage.getItem('nexora_local_api_key')||''):'';
 // Public Vercel serves the visual dashboard and public DNS only; CLI engines run privately.
-const HOSTED_PUBLIC=!LOCAL_DEMO;
+let HOSTED_PUBLIC=!LOCAL_DEMO;
 if(HOSTED_PUBLIC){for(const module of Object.values(MODULES))module.state='Local backend';}
 
 const state={view:'overview',module:'network',apiUrl:LOCAL_PROXY?(location.origin+'/api'):(sessionStorage.getItem('nexora_api_url')||(LOCAL_DEMO?(localStorage.getItem('nexora_local_api_url')||'http://127.0.0.1:8000'):(window.NEXORA_API_URL||''))),apiKey:savedLocalKey,reports:(()=>{try{const r=JSON.parse(sessionStorage.getItem('nexora_last_report')||'null');return r?[{...r,findings:(r.findings||[]).length}]:[]}catch{return[]}})(),current:null,busy:false,health:false};
@@ -96,9 +96,9 @@ function demoReportDetails(r){
 /* Authenticated Authorized Target Manager. Ownership is proven via DNS TXT;
    the browser never adds IPs directly or grants network scanning permissions. */
 const managedTargets={items:[],busy:false,error:'',notice:''};
-const managerIsPublic=typeof HOSTED_PUBLIC!=='undefined'&&HOSTED_PUBLIC;
+const managerIsPublic=()=>HOSTED_PUBLIC;
 function targetManagerView(){
- const locked=managerIsPublic;
+ const locked=managerIsPublic();
  let html=renderHeader('Authorized Target Manager',
   'Register a domain, prove DNS control once, and automatically resolve its public IPs for limited HTTPS checks.');
  html+='<div class="panel form-panel"><div class="panel-header"><div><h2 class="panel-title">Verified domain ownership</h2><span class="panel-sub">Authenticated server-side DNS TXT challenge · 7-day verification</span></div></div>'+
@@ -300,7 +300,6 @@ async function previewNetworkTarget(){
 }
 async function runScan(){const msg=document.getElementById('scan-message'),consent=document.getElementById('consent').checked;if(!consent){msg.textContent='Confirm that you are authorized to assess this target or content.';msg.className='form-message error';return}if(HOSTED_PUBLIC){msg.textContent='This Vercel website is a public DNS demonstration. The full vulnerability scanners are available in your private local Nexora Docker installation; no public scan API is exposed.';msg.className='form-message error';return}if(!state.apiKey&&!LOCAL_PROXY){msg.textContent='Connect the API in Settings before scanning.';msg.className='form-message error';showSettings();return}const payload={module:state.module,consent:true};if(state.module==='network'||state.module==='web'||state.module==='nuclei'){const field=document.getElementById('target');payload.target=field?field.value.trim():'';if(!payload.target){msg.textContent=state.module==='web'?'Enter a domain on the server allowlist.':'Enter a URL, domain or IPv4 target on the server allowlist.';msg.className='form-message error';return}}else{payload.filename=document.getElementById('source-filename').value.trim();payload.content=document.getElementById('source-content').value;if(state.module==='container'){const ref=document.getElementById('image-ref')?.value.trim();if(ref){payload.image_ref=ref;payload.content='';}}if(!payload.content.trim()&&!payload.image_ref){msg.textContent='Paste the file text or enter an approved image reference.';msg.className='form-message error';return}if(payload.content.length>25000){msg.textContent='Text limit is 25,000 characters.';msg.className='form-message error';return}}state.busy=true;const run=document.getElementById('run-btn');run.disabled=true;run.textContent='Scanning…';msg.textContent='Running '+MODULES[state.module].name+' checks. Please wait.';msg.className='form-message';try{state.current=await api('/scans',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)});state.reports=[{...state.current,findings:(state.current.findings||[]).length},...state.reports.filter(r=>r.id!==state.current.id)].slice(0,30);sessionStorage.setItem('nexora_last_report',JSON.stringify(state.current));msg.textContent=state.current.module==='nuclei'&&state.current.engine_details?.status==='unauthorized'?'Nuclei scan blocked: this hostname was not explicitly approved. No external Nuclei requests were made.':state.current.status==='failed'?'Engine run failed or was incomplete; check the report status.':'Check completed. Review the scope and findings below.';msg.className='form-message success';await fetchReports();render()}catch(e){msg.textContent='Scan failed: '+e.message;msg.className='form-message error';if(['network','web','nuclei'].includes(state.module)&&/allowlist|authoriz|approved|resolved IPv4/i.test(e.message)){const btn=document.createElement('button');btn.type='button';btn.className='btn tiny ghost';btn.setAttribute('data-goto','public-recon');btn.textContent='Explore public DNS instead →';btn.style.marginLeft='12px';msg.appendChild(btn)}}finally{state.busy=false;if(document.getElementById('run-btn')){document.getElementById('run-btn').disabled=false;document.getElementById('run-btn').textContent='▶ Run '+MODULES[state.module].name+' check'}}}
 function showSettings(){
- if(HOSTED_PUBLIC){alert('This public demonstration has sample assessments and live Public DNS Recon only. Active scanners use your private local Nexora installation. Do not enter private API keys on public pages.');return;}
  document.getElementById('api-url').value=state.apiUrl;
  document.getElementById('api-url').readOnly=LOCAL_PROXY;
  document.getElementById('test-api').textContent=LOCAL_PROXY?'Test local connection':'Test API key';
@@ -316,14 +315,14 @@ function closeSettings(){document.getElementById('settings-overlay').classList.a
 async function verifyCredentials(url,key){
  if(!/^https?:\/\//.test(url))throw Error('Enter a complete HTTP(S) backend URL.');
  if(location.protocol==='https:'&&url.startsWith('http:'))throw Error('HTTPS dashboard requires an HTTPS backend.');
- if(!key&&!LOCAL_PROXY)throw Error('Enter your API key from the local .env file.');
+ if(!key&&!LOCAL_PROXY)throw Error('Enter your private backend API key. Never share it in public chat or URLs.');
  const controller=new AbortController(), timer=setTimeout(()=>controller.abort(),6000);
  try{
   const response=await fetch(url.replace(/\/$/,'')+'/scans',{
    method:'GET',headers:LOCAL_PROXY?{}:{'Authorization':'Bearer '+key},
    cache:'no-store',signal:controller.signal
   });
-  if(response.status===401)throw Error('Invalid API key (401). Use the current value from your local .env file.');
+  if(response.status===401)throw Error('Invalid API key (401). Check the private backend credentials.');
   if(!response.ok){const problem=await response.json().catch(()=>({}));throw Error(typeof problem.detail==='string'?problem.detail:'Backend refused connection test (HTTP '+response.status+').');}
   return true;
  }catch(error){
@@ -341,6 +340,12 @@ async function saveSettings(){
  try{
   await verifyCredentials(proposedUrl,proposedKey);
   state.apiUrl=proposedUrl;state.apiKey=proposedKey;
+  if(!LOCAL_DEMO&&HOSTED_PUBLIC){
+    HOSTED_PUBLIC=false;
+    state.reports=[];state.current=null;
+    for(const [id,m] of Object.entries(MODULES))m.state=id==='nuclei'?'Opt-in':'Available';
+    managedTargets.items=[];
+  }
   if(LOCAL_PROXY){
     localStorage.removeItem('nexora_local_api_key');
     localStorage.removeItem('nexora_local_api_url');
