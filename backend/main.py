@@ -417,7 +417,11 @@ def scan(req: ScanRequest, authorization: str | None = Header(default=None)):
                     'findings': findings, 'web_checks': checks,
                     'scope': 'HEAD / on ports 80/443 with verified TLS; no redirects or crawling.',
                 })
-                event(report, 'web.completed', f"{len(checks)} HTTP/TLS checks.")
+                completed = sum(c.get('status') == 'completed' for c in checks)
+                report['web_coverage'] = {'completed': completed, 'attempted': len(checks)}
+                if completed < len(checks):
+                    report['status'] = 'partial' if completed else 'failed'
+                event(report, 'web.' + report['status'], f"{completed}/{len(checks)} HTTP/TLS endpoint checks completed.")
             elif req.module == 'nuclei':
                 # The existing DNS/IP scope gate applies before the subprocess.
                 # The Nuclei worker also requires separate explicit host opt-in.
@@ -463,7 +467,7 @@ def scan(req: ScanRequest, authorization: str | None = Header(default=None)):
                 if extra['status'] == 'completed':
                     report['engine'] = extra['name'] + '+heuristics'
                 event(report, 'engine.' + extra['status'], extra['name'])
-            event(report, 'scan.completed', f"{len(report['findings'])} potential findings.")
+            event(report, 'scan.' + report['status'], f"{len(report['findings'])} potential findings.")
         except Exception as exc:
             # Don't return untrusted source snippets, OSV errors or internal paths.
             report['status'] = 'failed'

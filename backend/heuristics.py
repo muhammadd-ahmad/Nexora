@@ -155,7 +155,11 @@ class PinnedHTTPSConnection(PinnedHTTPConnection):
         self.context = ssl.create_default_context()
     def connect(self):
         raw = socket.create_connection((self.address, self.port), self.timeout)
-        self.sock = self.context.wrap_socket(raw, server_hostname=self.host)
+        try:
+            self.sock = self.context.wrap_socket(raw, server_hostname=self.host)
+        except BaseException:
+            raw.close()
+            raise
 
 def port_scan(target):
     services, findings = [], []
@@ -214,14 +218,14 @@ def inspect_web_headers(port, status, header_pairs):
                             f"HTML HEAD response HTTP {status} on port {port} lacks an explicit Referrer-Policy.",
                             "Consider a policy such as strict-origin-when-cross-origin or no-referrer.",
                             "Browsers may apply their own default policy.")
-        if port == 443:
-            hsts = headers.get("strict-transport-security", "")
-            match = re.search(r"(?:^|;)\s*max-age\s*=\s*(\d+)", hsts, re.I)
-            if not match or int(match.group(1)) == 0:
-                add_finding(findings, "HSTS not enabled on HTTPS response", "low",
-                            f"HTTPS HEAD response HTTP {status} does not set an active Strict-Transport-Security max-age.",
-                            "Evaluate HSTS and enable a suitable max-age after confirming HTTPS works consistently.",
-                            "Only the observed response was inspected; preload is not recommended automatically.")
+    if port == 443 and (is_success or 300 <= status < 400):
+        hsts = headers.get("strict-transport-security", "")
+        match = re.search(r"(?:^|;)\s*max-age\s*=\s*(\d+)", hsts, re.I)
+        if not match or not match.group(1).strip('0'):
+            add_finding(findings, "HSTS not enabled on HTTPS response", "low",
+                        f"HTTPS HEAD response HTTP {status} does not set an active Strict-Transport-Security max-age.",
+                        "Evaluate HSTS and enable a suitable max-age after confirming HTTPS works consistently.",
+                        "Only the observed response was inspected; preload is not recommended automatically.")
 
     # HEAD endpoints may not set cookies. Only evaluate flags on observed cookies.
     checked_cookies = 0
@@ -299,46 +303,80 @@ def inspect_tls_socket(sock):
 
 
 def web_headers(target, addresses):
-    """Two bounded HEAD requests, pinned to resolved IPv4; never follow redirects."""
+    """Bounded root HEAD checks with one transient retry per pinned endpoint.
+
+    Never follow redirects, change the approved IP, weaken TLS, or read bodies.
+    """
     services, findings, checks = [], [], []
     for port in (80, 443):
-        connection = None
         check = {"port": port, "scheme": "https" if port == 443 else "http",
                  "method": "HEAD", "path": "/", "status": "incomplete",
                  "http_status": None, "cookies_observed": 0, "tls": None,
-                 "redirect_followed": False}
-        try:
-            address = addresses[0]  # Resolved/validated before opening a socket.
-            connection = (PinnedHTTPSConnection(target, address, port)
-                          if port == 443 else PinnedHTTPConnection(target, address, port))
-            connection.connect()
-            if port == 443:
-                check["tls"], tls_findings = inspect_tls_socket(connection.sock)
-                findings.extend(tls_findings)
-            connection.request("HEAD", "/", headers={"User-Agent": "Nexora-VulnScan/1.1"})
-            response = connection.getresponse()
-            check["http_status"] = response.status
-            check["status"] = "completed" if response.status not in (405, 501) else "head_unsupported"
-            services.append({"port": port, "protocol": "tcp", "service": check["scheme"],
-                             "product": "", "version": "", "detection_method": "http_response",
-                             "confidence": None})
-            pairs = response.getheaders()
-            if check["status"] == "completed":
-                new_findings, count = inspect_web_headers(port, response.status, pairs)
-                check["cookies_observed"] = count
-                findings.extend(new_findings)
-        except ssl.SSLCertVerificationError:
-            check["status"] = "tls_verification_failed"
-            add_finding(findings, "HTTPS certificate verification failed", "medium",
-                        "TLS verification failed using the current system trust store.",
-                        "Verify the certificate chain, hostname and expiry using an independent client.",
-                        "The HTTPS header assessment was incomplete; this is not proof of an exploit.")
-        except (OSError, ssl.SSLError, http.client.HTTPException, TimeoutError, ValueError):
-            check["status"] = "incomplete"
-        finally:
-            if connection:
-                connection.close()
-            checks.append(check)
+                 "redirect_followed": False, "attempts": 0,
+                 "error": None, "headers_observed": [], "header_assessment": "not_run"}
+        for attempt in range(2):
+            connection = None
+            check["attempts"] = attempt + 1
+            check["error"] = None
+            phase = "connection"
+            try:
+                address = addresses[0]
+                connection = (PinnedHTTPSConnection(target, address, port, timeout=5)
+                              if port == 443 else PinnedHTTPConnection(target, address, port, timeout=5))
+                connection.connect()
+                if port == 443:
+                    # Keep verified handshake evidence even when HTTP fails.
+                    check["tls"], tls_findings = inspect_tls_socket(connection.sock)
+                    for item in tls_findings:
+                        if item not in findings:
+                            findings.append(item)
+                phase = "response"
+                connection.request("HEAD", "/", headers={
+                    "User-Agent": "Nexora-VulnScan/1.2", "Connection": "close",
+                    "Accept": "*/*"})
+                response = connection.getresponse()
+                check["http_status"] = response.status
+                check["status"] = "completed" if response.status not in (405, 501) else "head_unsupported"
+                if check["status"] == "head_unsupported":
+                    check["error"] = "Server does not support HEAD; no GET fallback was attempted."
+                services.append({"port": port, "protocol": "tcp", "service": check["scheme"],
+                                 "product": "", "version": "", "detection_method": "http_response",
+                                 "confidence": None})
+                pairs = response.getheaders()
+                observed = {"strict-transport-security", "content-security-policy",
+                            "x-content-type-options", "x-frame-options", "referrer-policy",
+                            "permissions-policy", "content-type", "set-cookie", "location"}
+                check["headers_observed"] = sorted({str(k).lower() for k, _ in pairs} & observed)
+                if check["status"] == "completed":
+                    new_findings, count = inspect_web_headers(port, response.status, pairs)
+                    check["cookies_observed"] = count
+                    check["header_assessment"] = "full_eligible_rules" if 200 <= response.status < 300 else "limited_non_success_response"
+                    findings.extend(new_findings)
+                break
+            except ssl.SSLCertVerificationError:
+                check["status"] = "tls_verification_failed"
+                check["error"] = "Certificate trust or hostname verification failed."
+                add_finding(findings, "HTTPS certificate verification failed", "medium",
+                            "TLS verification failed using the current system trust store.",
+                            "Verify the certificate chain, hostname and expiry using an independent client.",
+                            "The HTTPS header assessment was incomplete; this is not proof of an exploit.")
+                break
+            except (TimeoutError, http.client.RemoteDisconnected, ConnectionResetError) as exc:
+                check["error"] = ("Connection timed out." if isinstance(exc, TimeoutError) and phase == "connection"
+                                  else "HTTP response timed out." if isinstance(exc, TimeoutError)
+                                  else "Peer closed the connection before a complete response.")
+                if attempt == 0:
+                    continue
+            except ssl.SSLError:
+                check["error"] = "TLS handshake or transport failed."
+                break
+            except (OSError, http.client.HTTPException, ValueError):
+                check["error"] = "Connection or HTTP protocol failed; no complete response was obtained."
+                break
+            finally:
+                if connection:
+                    connection.close()
+        checks.append(check)
     return services, findings, checks
 
 
