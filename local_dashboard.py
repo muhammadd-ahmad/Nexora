@@ -28,6 +28,7 @@ PUBLIC_FILES = {
     "/dashboard.html": "dashboard.html",
     "/app.js": "app.js",
     "/styles.css": "styles.css",
+    "/command-center.css": "command-center.css",
     "/landing.css": "landing.css",
     "/landing.js": "landing.js",
     "/assets/nexora-scan.svg": "assets/nexora-scan.svg",
