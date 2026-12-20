@@ -26,7 +26,7 @@ class PublicDemoContractTests(unittest.TestCase):
         self.assertIn("state.reports=DEMO_REPORTS.map",js)
         self.assertIn("if(r?.demo)return demoReportDetails(r)",js)
         self.assertIn("if(HOSTED_PUBLIC){const report=DEMO_REPORTS.find",js)
-        self.assertIn("if(HOSTED_PUBLIC){alert(",js)
+        self.assertIn("if(!LOCAL_DEMO&&HOSTED_PUBLIC)",js)
 
     def test_blended_mask_art_in_local_and_hosted(self):
         for prefix in (ROOT,ROOT/"site"):
