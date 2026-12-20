@@ -31,6 +31,7 @@ PUBLIC_FILES = {
     "/landing.css": "landing.css",
     "/landing.js": "landing.js",
     "/assets/nexora-scan.svg": "assets/nexora-scan.svg",
+    "/assets/hacker-hoodie.svg": "assets/hacker-hoodie.svg",
 }
 MIMES = {
     ".html": "text/html; charset=utf-8",
@@ -149,7 +150,7 @@ class LocalDashboardHandler(BaseHTTPRequestHandler):
             except (OSError, TimeoutError, ValueError, http.client.HTTPException):
                 self._json(502, {"detail": "Docker backend unavailable. Start Nexora Docker."})
             return
-        if path == "/api/scans" or re.fullmatch(r"/api/scans/[0-9a-fA-F-]{36}", path):
+        if path in {"/api/targets", "/api/scans"} or re.fullmatch(r"/api/scans/[0-9a-fA-F-]{36}", path):
             self._api_response("GET", path.removeprefix("/api"))
             return
         filename = PUBLIC_FILES.get(path)
@@ -169,7 +170,7 @@ class LocalDashboardHandler(BaseHTTPRequestHandler):
         if not self._trusted_browser(require_origin=True):
             self._json(403, {"detail": "Same-origin local browser request required."})
             return
-        if path != "/api/scans":
+        if path not in {"/api/scans", "/api/targets", "/api/targets/verify"}:
             self._json(404, {"detail": "Unknown API route."})
             return
         if self.headers.get("Transfer-Encoding"):
@@ -192,7 +193,17 @@ class LocalDashboardHandler(BaseHTTPRequestHandler):
         except ValueError:
             self._json(400, {"detail": "Invalid JSON."})
             return
-        self._api_response("POST", "/scans", body=body)
+        self._api_response("POST", path.removeprefix("/api"), body=body)
+
+    def do_DELETE(self):
+        path = unquote(urlsplit(self.path).path)
+        if not self._trusted_browser(require_origin=True):
+            self._json(403, {"detail": "Same-origin local browser request required."})
+            return
+        if not re.fullmatch(r"/api/targets/[A-Za-z0-9.-]{3,253}", path):
+            self._json(404, {"detail": "Unknown API route."})
+            return
+        self._api_response("DELETE", path.removeprefix("/api"))
 
     def log_message(self, format_string, *args):
         # Don't log secrets, POST bodies, or URL query strings.
