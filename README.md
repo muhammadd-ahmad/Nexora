@@ -2,7 +2,7 @@
 
 A coursework-focused vulnerability assessment dashboard with five bounded modules and one FastAPI backend.
 
-**Status:** This branch contains the proposed unified-backend integration; the production website is not changed until the PR chain is merged and deployed.
+**Status:** The static dashboard and unified backend are separate deployments. A live frontend does not imply the scanner backend is running.
 
 ## Architecture
 
@@ -43,6 +43,19 @@ docker compose -f docker-compose.engines.yml up --build
 
 ## Deployment
 
-Render's default `render.yaml` uses the **lightweight** image: Nmap, basic Web checks and built-in rules. The optional large Docker engine image is intended for an isolated self-hosted worker. On Vercel, update Dashboard Settings to the HTTPS FastAPI URL.
+The current `render.yaml` proposes a paid full-engine Docker service with automatic deployment disabled. It is not a deployed service by itself. For the evaluation, prefer the local Docker runtime and `python local_dashboard.py` (instead of `python -m http.server 5500`) for the authenticated loopback gateway. For a privately controlled hosted backend, configure its exact frontend origin and connect through HTTPS using Settings. Never embed an API secret in frontend code.
 
 This is a training platform, not a public unrestricted scanning service. Add persistent report storage, a proper job queue, per-user access, explicit asset verification and strict container/egress isolation before production use.
+
+## Evaluation workflow: a new domain
+
+1. For a supplied URL, open **Public DNS Recon**. This works without the scanner backend and queries only Google's public DNS resolver, not the target website. DNS observations are not vulnerability findings.
+2. If the professor controls the site and authorizes web checks, open **Authorized Targets** while connected to the private backend. Paste the URL or hostname, then ask the authorized DNS administrator to publish the displayed TXT challenge.
+3. Verify ownership, then enter the same exact hostname in Web Application. Verification expires after seven days. Only bounded HEAD/TLS checks are permitted.
+4. Network and Nuclei still require explicit, separate infrastructure approval; DNS ownership alone does not authorize scans of shared or CDN addresses. Do not disable the allowlist. Code, container, and IaC modules need their corresponding artifacts.
+
+Regression tests (mocked DNS; no external scans):
+```bash
+node --test tests/target-workflow.test.cjs
+python -m unittest discover -s tests -p 'test_evaluation_targets.py' -v
+```
